@@ -34,15 +34,14 @@ export function MagnitudeMethod({ shock, observations }: { shock: ShockWave | nu
   </details>;
 }
 
-export function ShockCards({ shocks, selected, observations, onSelect }: {
-  shocks: ShockWave[]; selected: number | undefined; observations: ReturnObservation[]; onSelect: (timestamp: number) => void;
+export function ShockCards({ shocks, selected, observations, showMinor, onToggleMinor, onSelect }: {
+  shocks: ShockWave[]; selected: number | undefined; observations: ReturnObservation[]; showMinor: boolean; onToggleMinor: () => void; onSelect: (timestamp: number) => void;
 }) {
-  const [showMinor, setShowMinor] = useState(false);
   const visible = shocks.filter((shock) => showMinor || (magnitudeTier(shockMagnitude(shock, observations)?.value ?? null) !== "MINOR" && shockMagnitude(shock, observations) !== null));
   return <>
     <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 sm:px-6">
       <span className="font-mono text-xs uppercase text-muted">Detected events / {showMinor ? "all magnitudes" : "M ≥ 3.0"}</span>
-      <button type="button" className="control-button" aria-pressed={showMinor} onClick={() => setShowMinor(!showMinor)}>{showMinor ? "Hide minor" : "Show minor"}</button>
+      <button type="button" className="control-button" aria-pressed={showMinor} onClick={onToggleMinor}>{showMinor ? "Hide minor" : "Show minor"}</button>
     </div>
     <div className="flex gap-3 overflow-x-auto px-5 pb-5 sm:px-6" aria-label="Detected shock events">
       {visible.map((shock) => <article key={shock.timestamp} className={`min-w-[255px] border p-3 ${selected === shock.timestamp ? "border-amber bg-[#25201a]" : "border-edge bg-canvas"}`}>
@@ -90,7 +89,8 @@ export function ShakeMap({ shock, observations, assets, matrix }: {
       {groups.flatMap((group) => group.tokens.map((asset, index) => {
         const angle = -Math.PI / 2 + 2 * Math.PI * index / group.tokens.length;
         const radius = group.radius + (group.tokens.length > 13 ? (index % 2 ? 18 : -10) : 0);
-        const x = 340 + radius * Math.cos(angle), y = 340 + radius * Math.sin(angle);
+        const x = Number((340 + radius * Math.cos(angle)).toFixed(2));
+        const y = Number((340 + radius * Math.sin(angle)).toFixed(2));
         const dual = group.radius === 115 && (next?.residual[asset.symbol] ?? Infinity) < -0.02;
         return <g key={asset.symbol} role="button" tabIndex={0} aria-label={`${asset.symbol}, ${dual ? "direct and delayed impact" : group.label}`} aria-pressed={selectedSymbol === asset.symbol}
           onClick={() => setSelectedSymbol(asset.symbol)}
@@ -99,7 +99,7 @@ export function ShakeMap({ shock, observations, assets, matrix }: {
           {selectedSymbol === asset.symbol && <path d={`M${x - 33} ${y}h7 M${x + 26} ${y}h7 M${x} ${y - 33}v7 M${x} ${y + 26}v7`} stroke="#fff" strokeWidth="2" />}
           <circle cx={x} cy={y} r="23" fill="#11161a" stroke={group.color} strokeWidth="1.5" />
           {dual && <circle cx={x} cy={y} r="26" fill="none" stroke={severityRamp.MODERATE} strokeWidth="1.5" />}
-          <text x={x} y={y + 7} textAnchor="middle" fill="#f5f7f6" fontSize="22" fontFamily="var(--font-mono)" textLength={asset.symbol.length > 3 ? 40 : undefined} lengthAdjust="spacingAndGlyphs">{asset.symbol}</text>
+          <text x={x} y={y + 7} textAnchor="middle" fill="#f5f7f6" fontSize={asset.symbol.length >= 7 ? "16" : "22"} fontFamily="var(--font-mono)">{asset.symbol}</text>
         </g>;
       }))}
     </svg>
@@ -138,8 +138,8 @@ function Sparkline({ shock, observations }: { shock: ShockWave; observations: Re
   </svg>;
 }
 
-export function Bulletin({ shock, observations, source, refreshedAt }: {
-  shock: ShockWave; observations: ReturnObservation[]; source: string; refreshedAt: string;
+export function Bulletin({ shock, observations, source, refreshedAt, stale }: {
+  shock: ShockWave; observations: ReturnObservation[]; source: string; refreshedAt: string; stale: boolean;
 }) {
   const [status, setStatus] = useState("");
   const magnitude = shockMagnitude(shock, observations);
@@ -190,7 +190,7 @@ export function Bulletin({ shock, observations, source, refreshedAt }: {
     setStatus("JSON exported.");
   }
   async function png() {
-    try { await document.fonts.ready; await exportBulletinImage(shock, observations, source); setStatus("PNG exported at 1600 × 900."); }
+    try { await document.fonts.ready; await exportBulletinImage(shock, observations, source, stale); setStatus("PNG exported at 1600 × 900."); }
     catch (error) { setStatus(error instanceof Error ? error.message : "PNG export failed."); }
   }
   return <section className="bulletin mt-5 border border-edge bg-panel p-5 sm:p-8">

@@ -112,7 +112,7 @@ function ClusterHeatmap({ matrix, assets, shock }: { matrix: CorrelationMatrix; 
   return (
     <div>
       <div className="matrix-inspector" aria-live="polite">{highlight ? `${symbols[highlight.row]} / ${symbols[highlight.col]} · r ${inspector?.toFixed(2) ?? "unavailable"}` : "Hover or focus a cell to inspect its correlation."}</div>
-      <div className="matrix-scroll" aria-label="Correlation matrix, scroll horizontally to view all assets">
+      <div className="matrix-scroll" tabIndex={0} aria-label="Correlation matrix, scroll horizontally to view all assets">
         <div className="matrix-grid" style={{ gridTemplateColumns: `90px repeat(${symbols.length}, 26px)`, width: 90 + symbols.length * 26 }}>
           <div />
           {sectorOrder.map((name) => {
@@ -166,7 +166,7 @@ function ShockBreakdown({ shock }: { shock: ShockWave | null }) {
             <span className="font-mono text-xs text-[#ee8879]">SOL {percent(shock.solMove)}</span>
           </div>
           <p className="mb-3 text-xs text-muted">Raw return <span className="text-muted">/ SOL-adjusted residual</span></p>
-          {firstBlastWorst.length ? <div className="max-h-[360px] overflow-y-auto pr-2">{shock.firstBlast.map((asset) => <AssetMove key={asset.symbol} asset={asset} />)}</div> : <p className="py-3 text-xs text-muted">No shared token observations at this hour.</p>}
+          {firstBlastWorst.length ? <div className="max-h-[360px] overflow-y-auto pr-2" tabIndex={0} aria-label="First Blast token returns, scroll to view all tokens">{shock.firstBlast.map((asset) => <AssetMove key={asset.symbol} asset={asset} />)}</div> : <p className="py-3 text-xs text-muted">No shared token observations at this hour.</p>}
           <div className="mt-3 font-mono text-xs uppercase tracking-wider text-muted">{shock.residualBreadth} tokens fell &gt;2% beyond SOL beta</div>
         </div>
         <div className="px-5 py-5 sm:px-6">
@@ -191,12 +191,19 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
   const [correlationWindow, setCorrelationWindow] = useState<CorrelationWindow>("allHours");
   const [scrubHour, setScrubHour] = useState(initialData.selectedShock?.timestamp ?? initialData.windowEnd);
   const [localRefresh, setLocalRefresh] = useState<string | null>(null);
+  const [showMinor, setShowMinor] = useState(false);
   const requestId = useRef(0);
   const mapRef = useRef<HTMLElement>(null);
+  const insetScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setLocalRefresh(formatRefresh(Date.parse(data.refreshedAt), true));
   }, [data.refreshedAt]);
+
+  useEffect(() => {
+    const element = insetScrollRef.current;
+    if (element) element.scrollLeft = Math.max(0, (element.scrollWidth - element.clientWidth) / 2);
+  }, [data.selectedShock?.timestamp]);
 
   async function selectHour(timestamp: number, scrollToMap = false) {
     const id = ++requestId.current;
@@ -240,6 +247,10 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
     : 0;
   const sourceIsLive = data.source === "live";
   const shockEvents = [...data.shocks].sort((a, b) => b.score - a.score);
+  const visibleShockEvents = showMinor ? shockEvents : shockEvents.filter((shock) => {
+    const magnitude = shockMagnitude(shock, observations);
+    return magnitude !== null && Math.round(magnitude.value * 10) / 10 >= 3;
+  });
   const selectedEventId = String(selectedShock?.timestamp ?? "");
   const insetData = selectedShock ? chartData.filter((point) => Math.abs(point.timestamp - selectedShock.timestamp) <= 6 * 3_600_000) : [];
 
@@ -325,7 +336,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
               </ComposedChart>
             </ResponsiveContainer>
             <div className="absolute left-[43px] right-6 top-0 h-6" aria-label="Shock event pins">
-              {shockEvents.map((shock) => {
+              {visibleShockEvents.map((shock) => {
                 const magnitude = shockMagnitude(shock, observations);
                 const tier = magnitudeTier(magnitude?.value ?? null);
                 return <button key={shock.timestamp} type="button" onClick={() => void selectHour(shock.timestamp)}
@@ -340,7 +351,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
           {selectedShock && <div className="px-5 pt-5 sm:px-6">
             <h3 className="font-mono text-xs uppercase text-slate-200">Event-window seismogram / ±6 hours</h3>
             <p className="mt-1 text-xs text-muted">Hourly UTC · scroll chart horizontally on narrow screens</p>
-            <div className="inset-scroll mt-3"><div className="h-[240px] min-w-[720px]">
+            <div ref={insetScrollRef} className="inset-scroll mt-3" tabIndex={0} aria-label="Event-window seismogram, centered on T. Scroll horizontally to inspect six hours before and after the event."><div className="h-[240px] min-w-[720px]">
               <ResponsiveContainer width="100%" height="100%"><ComposedChart data={insetData} margin={{ top: 24, right: 20, left: 0, bottom: 0 }}>
                 <CartesianGrid stroke="#344044" />
                 <XAxis dataKey="timestamp" type="number" domain={[selectedShock.timestamp - 6 * 3_600_000, selectedShock.timestamp + 6 * 3_600_000]} ticks={Array.from({ length: 13 }, (_, i) => selectedShock.timestamp + (i - 6) * 3_600_000)} tickFormatter={(value: number) => `${new Date(value).getUTCHours().toString().padStart(2, "0")}:00`} tick={{ fill: "#b0bfc1", fontSize: 11 }} />
@@ -357,7 +368,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
             <div className="mt-2 flex flex-wrap gap-4 font-mono text-xs"><span className="text-[#f4aaa2]">■ FIRST BLAST · T</span><span className="text-amber">■ AFTERSHOCK WAVE · T+1h</span></div>
           </div>}
           <div className="px-5 pt-5 sm:px-6"><MagnitudeMethod shock={selectedShock} observations={observations} /></div>
-          <div className="pt-5"><ShockCards shocks={shockEvents} selected={selectedShock?.timestamp} observations={observations} onSelect={(timestamp) => void selectHour(timestamp, true)} /></div>
+          <div className="pt-5"><ShockCards shocks={shockEvents} selected={selectedShock?.timestamp} observations={observations} showMinor={showMinor} onToggleMinor={() => setShowMinor((value) => !value)} onSelect={(timestamp) => void selectHour(timestamp, true)} /></div>
           <div className="mt-5 grid grid-cols-2 divide-x divide-edge border-t border-edge sm:grid-cols-4">
             <Metric label="Worst SOL hour" value={percent(worstSolHour)} note="Hourly log return" accent="text-[#f18a72]" />
             <Metric label="Assets analyzed" value={String(data.assets.length).padStart(2, "0")} note={`of ${22} curated tokens`} />
@@ -422,7 +433,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
           </section>
         </div>
 
-        {selectedShock && <Bulletin shock={selectedShock} observations={observations} source={data.source} refreshedAt={data.refreshedAt} />}
+        {selectedShock && <Bulletin shock={selectedShock} observations={observations} source={data.source} refreshedAt={data.refreshedAt} stale={data.stale} />}
 
         <section className="mt-5 border border-edge bg-panel">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-edge px-5 py-5 sm:px-6">

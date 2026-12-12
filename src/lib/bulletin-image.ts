@@ -3,7 +3,7 @@ import { magnitudeTier, severityRamp, shockMagnitude } from "./observatory";
 
 const pct = (value: number | null | undefined) => value == null ? "—" : `${(value * 100).toFixed(2)}%`;
 
-export async function exportBulletinImage(shock: ShockWave, observations: ReturnObservation[], source: string): Promise<void> {
+export async function exportBulletinImage(shock: ShockWave, observations: ReturnObservation[], source: string, stale: boolean): Promise<void> {
   const canvas = document.createElement("canvas");
   canvas.width = 1600;
   canvas.height = 900;
@@ -23,7 +23,7 @@ export async function exportBulletinImage(shock: ShockWave, observations: Return
   ctx.strokeStyle = "#455155";
   ctx.strokeRect(36.5, 36.5, 1527, 827);
   text("AFTERSHOCK  /  SOLANA LONG-TAIL OBSERVATORY", 80, 95, 23, "#bdcaca", 600);
-  text(source === "demo" ? "DEMO SNAPSHOT / NOT MARKET DATA" : "LIVE COINGECKO SNAPSHOT", 80, 135, 21, "#e1bd79", 600);
+  text(source === "demo" ? "DEMO SNAPSHOT / NOT MARKET DATA" : stale ? "STALE LIVE SNAPSHOT / LAST GOOD DATA" : "LIVE COINGECKO SNAPSHOT", 80, 135, 21, "#e1bd79", 600);
   text(`M ${magnitude?.value.toFixed(1) ?? "—"}`, 80, 258, 104, color, 700);
   text(tier ?? "UNAVAILABLE", 82, 300, 24, color, 600);
   text("SOL BETA SHOCK EPICENTER", 720, 190, 22, "#b0bfc1");
