@@ -20,6 +20,17 @@ All API keys and CoinGecko calls remain server-side in Route Handlers and server
 
 The UI shows the exact refresh time in UTC and local time when available, SOL beta/R², raw and SOL-adjusted return modes, same-hour residual correlation clusters, drawdown-hour clusters, and selected-hour shock details.
 
+## Docker
+
+Build the production image and pass runtime configuration from your local environment file. The container binds to localhost; run it behind a Cloudflare Tunnel instead of exposing port 3000 publicly:
+
+```bash
+docker build -t aftershock .
+docker run -p 127.0.0.1:3000:3000 --init --restart unless-stopped --env-file .env.local aftershock
+```
+
+Docker's `--env-file` does not strip quotes or process `export`; use plain `KEY=VALUE` lines. Set `COINGECKO_API_KEY` for live data and `COINGECKO_PLAN` to `demo` or `pro` as appropriate. The `/api/health` endpoint is used by the container health check. The container's cache is ephemeral unless backed by persistent storage.
+
 ## Attribution
 
 Market pool and price data are provided by [CoinGecko API](https://www.coingecko.com/en/api). Aftershock is an independent analysis interface and is not affiliated with or endorsed by CoinGecko.
