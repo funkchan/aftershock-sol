@@ -7,7 +7,7 @@ import {
   solAdjustedResidual,
   type PriceCandle,
 } from "@/lib/contagion";
-import { shockMagnitude } from "@/lib/observatory";
+import { magnitudeTier, shockMagnitude } from "@/lib/observatory";
 
 const hour = 3_600_000;
 
@@ -88,4 +88,12 @@ test("magnitude uses each hour's observed breadth and caps SOL severity", () => 
   assert.equal(magnitude.primaryCount, 1);
   assert.equal(magnitude.delayedTotal, 1);
   assert.equal(magnitude.value, 1 + 8 * (0.4 + 0.35 / 2 + 0.25));
+});
+
+test("magnitude tiers follow the displayed one-decimal score", () => {
+  assert.equal(magnitudeTier(null), null);
+  assert.equal(magnitudeTier(2.94), "MINOR");
+  assert.equal(magnitudeTier(2.96), "MODERATE");
+  assert.equal(magnitudeTier(5), "STRONG");
+  assert.equal(magnitudeTier(7), "SEVERE");
 });

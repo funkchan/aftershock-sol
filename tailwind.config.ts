@@ -5,12 +5,12 @@ export default {
   theme: {
     extend: {
       colors: {
-        canvas: "#020617",
-        panel: "#0d1316",
-        edge: "#202a2d",
-        muted: "#778685",
-        acid: "#d8f36a",
-        amber: "#f5b858",
+        canvas: "#0B0F12",
+        panel: "#11161A",
+        edge: "#3b474b",
+        muted: "#b0bfc1",
+        instrument: "#c5d5d3",
+        amber: "#e1bd79",
       },
       fontFamily: {
         mono: ["var(--font-mono)", "monospace"],

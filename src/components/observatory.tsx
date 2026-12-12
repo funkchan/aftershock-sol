@@ -2,48 +2,59 @@
 
 import { useState } from "react";
 import type { AssetRegression, CorrelationMatrix, ReturnObservation, ShockWave } from "@/lib/contagion";
-import { shockMagnitude } from "@/lib/observatory";
+import { exportBulletinImage } from "@/lib/bulletin-image";
+import { magnitudeTier, severityRamp, shockMagnitude } from "@/lib/observatory";
 
 const pct = (value: number | null | undefined) => value == null ? "—" : `${(value * 100).toFixed(2)}%`;
-const hour = (value: number) => `${new Date(value).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+const hour = (value: number) => `${new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(value)} UTC`;
 
 export function MagnitudeBadge({ shock, observations }: { shock: ShockWave; observations: ReturnObservation[] }) {
   const magnitude = shockMagnitude(shock, observations);
+  const tier = magnitudeTier(magnitude?.value ?? null);
+  const color = tier ? severityRamp[tier] : "#b0bfc1";
   return (
-    <details className="magnitude-details relative">
-      <summary className="cursor-pointer list-none border border-amber/40 bg-amber/10 px-2 py-1 font-mono text-sm text-amber" aria-label="Show shock magnitude formula">
-        M {magnitude ? magnitude.value.toFixed(1) : "—"} <span className="text-[9px]">ⓘ</span>
-      </summary>
-      <div className="absolute right-0 z-30 mt-2 w-72 border border-[#6e5940] bg-[#10181a] p-4 text-left text-xs leading-5 text-slate-300 shadow-xl">
-        <strong className="block text-amber">Shock Magnitude / illustrative index</strong>
-        <p>M = 1 + 8 × (0.40 × D + 0.35 × Bₜ + 0.25 × Bₜ₊₁)</p>
-        <p>D = min(max(−SOL, 0) / 10%, 1). B = observed tokens with residual &lt; −2% / observed tokens in that hour.</p>
-        {magnitude ? <p className="mt-2 text-slate-100">D {magnitude.severity.toFixed(3)} · Bₜ {magnitude.primaryCount}/{magnitude.primaryTotal} · Bₜ₊₁ {magnitude.delayedCount}/{magnitude.delayedTotal}<br />Unrounded M {magnitude.value.toFixed(4)}; badge rounded to one decimal.</p>
-          : <p className="mt-2 text-amber">Unavailable: both hours need token observations.</p>}
-        <p className="mt-2 text-muted">Hourly log returns. Descriptive only; not a physical earthquake scale.</p>
+    <div className="magnitude-badge" style={{ borderColor: color, color }} role="img"
+      aria-label={magnitude ? `Shock magnitude ${magnitude.value.toFixed(1)}, ${tier?.toLowerCase()}` : "Shock magnitude unavailable"}>
+      <div className="flex items-baseline gap-2"><strong className="text-xl">M {magnitude?.value.toFixed(1) ?? "—"}</strong><span className="text-[11px] font-semibold">{tier ?? "UNAVAILABLE"}</span></div>
+      <div className="magnitude-scale" aria-hidden="true">
+        <span style={{ left: `${magnitude ? (magnitude.value - 1) / 8 * 100 : 0}%` }} />
       </div>
-    </details>
+      <div className="flex justify-between text-[11px]"><span>1</span><span>9</span></div>
+    </div>
   );
+}
+
+export function MagnitudeMethod({ shock, observations }: { shock: ShockWave | null; observations: ReturnObservation[] }) {
+  const magnitude = shock && shockMagnitude(shock, observations);
+  return <details className="method-note">
+    <summary>How M is computed</summary>
+    <p>M = 1 + 8 × (0.40 × D + 0.35 × Bₜ + 0.25 × Bₜ₊₁), where D = min(max(−SOL, 0) / 10%, 1). B is the share of observed tokens with residual strictly below −2% in that hour.</p>
+    {magnitude ? <p>Selected event: D {magnitude.severity.toFixed(3)} · Bₜ {magnitude.primaryCount}/{magnitude.primaryTotal} · Bₜ₊₁ {magnitude.delayedCount}/{magnitude.delayedTotal} · unrounded M {magnitude.value.toFixed(4)}.</p> : <p>Magnitude requires token observations in both hours.</p>}
+    <p>Rounded to one decimal before tiering: minor &lt;3, moderate 3–&lt;5, strong 5–&lt;7, severe ≥7. Illustrative index, not an earthquake magnitude.</p>
+  </details>;
 }
 
 export function ShockCards({ shocks, selected, observations, onSelect }: {
   shocks: ShockWave[]; selected: number | undefined; observations: ReturnObservation[]; onSelect: (timestamp: number) => void;
 }) {
-  return (
-    <div className="flex gap-2 overflow-x-auto px-5 pb-5 sm:px-6" aria-label="Detected shock events">
-      {shocks.map((shock) => (
-        <article key={shock.timestamp} className={`min-w-[220px] border p-3 ${selected === shock.timestamp ? "border-amber/60 bg-amber/5" : "border-edge bg-[#0a1114]"}`}>
-          <div className="flex items-start justify-between gap-2">
-            <button type="button" onClick={() => onSelect(shock.timestamp)} aria-pressed={selected === shock.timestamp} className="text-left font-mono text-[10px] leading-5 text-slate-200 hover:text-amber">
-              {hour(shock.timestamp)}<br /><span className="text-[#ee8879]">SOL {pct(shock.solMove)}</span>
-            </button>
-            <MagnitudeBadge shock={shock} observations={observations} />
-          </div>
-          <div className="mt-2 font-mono text-[9px] uppercase text-muted">{shock.residualBreadth} tokens beyond beta</div>
-        </article>
-      ))}
+  const [showMinor, setShowMinor] = useState(false);
+  const visible = shocks.filter((shock) => showMinor || (magnitudeTier(shockMagnitude(shock, observations)?.value ?? null) !== "MINOR" && shockMagnitude(shock, observations) !== null));
+  return <>
+    <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 sm:px-6">
+      <span className="font-mono text-xs uppercase text-muted">Detected events / {showMinor ? "all magnitudes" : "M ≥ 3.0"}</span>
+      <button type="button" className="control-button" aria-pressed={showMinor} onClick={() => setShowMinor(!showMinor)}>{showMinor ? "Hide minor" : "Show minor"}</button>
     </div>
-  );
+    <div className="flex gap-3 overflow-x-auto px-5 pb-5 sm:px-6" aria-label="Detected shock events">
+      {visible.map((shock) => <article key={shock.timestamp} className={`min-w-[255px] border p-3 ${selected === shock.timestamp ? "border-amber bg-[#25201a]" : "border-edge bg-canvas"}`}>
+        <button type="button" onClick={() => onSelect(shock.timestamp)} aria-pressed={selected === shock.timestamp} className="w-full text-left">
+          <div className="font-mono text-xs text-slate-200">{hour(shock.timestamp)}</div>
+          <div className="my-2 font-mono text-xs text-[#f2a59a]">SOL {pct(shock.solMove)} · {shock.residualBreadth} beyond beta</div>
+          <MagnitudeBadge shock={shock} observations={observations} />
+        </button>
+      </article>)}
+      {!visible.length && <p className="text-sm text-muted">No events at M 3.0 or above. Show minor to see other events, including unavailable magnitudes.</p>}
+    </div>
+  </>;
 }
 
 export function ShakeMap({ shock, observations, assets, matrix }: {
@@ -54,9 +65,9 @@ export function ShakeMap({ shock, observations, assets, matrix }: {
   const next = observations.find((item) => item.timestamp === shock.timestamp + 3_600_000);
   const magnitude = shockMagnitude(shock, observations);
   const groups = [
-    { label: "Direct impact", radius: 90, color: "#f0806e", tokens: assets.filter((asset) => (primary?.residual[asset.symbol] ?? Infinity) < -0.02) },
-    { label: "Delayed aftershock", radius: 155, color: "#efb867", tokens: assets.filter((asset) => (next?.residual[asset.symbol] ?? Infinity) < -0.02) },
-    { label: "Shielded / isolated", radius: 220, color: "#a7bdac", tokens: assets.filter((asset) => (primary?.residual[asset.symbol] ?? -Infinity) >= -0.02 && (next?.residual[asset.symbol] ?? -Infinity) >= -0.02) },
+    { label: "DIRECT IMPACT · T", radius: 115, color: severityRamp.SEVERE, tokens: assets.filter((asset) => (primary?.residual[asset.symbol] ?? Infinity) < -0.02) },
+    { label: "DELAYED AFTERSHOCK · T+1H", radius: 190, color: severityRamp.MODERATE, tokens: assets.filter((asset) => (primary?.residual[asset.symbol] === undefined || primary.residual[asset.symbol] >= -0.02) && (next?.residual[asset.symbol] ?? Infinity) < -0.02) },
+    { label: "SHIELDED", radius: 265, color: severityRamp.MINOR, tokens: assets.filter((asset) => (primary?.residual[asset.symbol] ?? -Infinity) >= -0.02 && (next?.residual[asset.symbol] ?? -Infinity) >= -0.02) },
   ];
   const missing = assets.filter((asset) => primary?.residual[asset.symbol] === undefined || next?.residual[asset.symbol] === undefined);
   const selected = assets.find((asset) => asset.symbol === selectedSymbol);
@@ -65,48 +76,66 @@ export function ShakeMap({ shock, observations, assets, matrix }: {
     index !== row && value !== null ? [{ symbol: matrix.symbols[index], value }] : [],
   ).sort((a, b) => b.value - a.value).slice(0, 3);
 
-  return (
-    <div className="grid items-center gap-4 px-5 py-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(220px,0.9fr)] sm:px-6">
-      <svg viewBox="0 0 540 540" className="mx-auto w-full max-w-[500px]" role="group" aria-label="Concentric blast radius map. Select a token for details.">
-        {[220, 155, 90].map((radius) => <circle key={radius} cx="270" cy="270" r={radius} fill="none" stroke="#384643" strokeWidth="1" strokeDasharray="3 6" />)}
-        <path d="M270 25V515M25 270H515" stroke="#263431" strokeWidth="1" />
-        <circle cx="270" cy="270" r="52" fill="#291b19" stroke="#ee8879" />
-        <text x="270" y="258" textAnchor="middle" fill="#9ba8a0" fontSize="10" fontFamily="monospace">SOL / EPICENTER</text>
-        <text x="270" y="278" textAnchor="middle" fill="#f3ddd0" fontSize="16" fontFamily="monospace">{pct(shock.solMove)}</text>
-        <text x="270" y="296" textAnchor="middle" fill="#efb867" fontSize="13" fontFamily="monospace">M {magnitude?.value.toFixed(1) ?? "—"}</text>
-        {groups.flatMap((group) => group.tokens.map((asset, index) => {
-          const angle = -Math.PI / 2 + 2 * Math.PI * index / group.tokens.length;
-          const x = 270 + group.radius * Math.cos(angle);
-          const y = 270 + group.radius * Math.sin(angle);
-          return <g key={`${group.label}-${asset.symbol}`} role="button" tabIndex={0} aria-label={`${asset.symbol}, ${group.label}`} aria-pressed={selectedSymbol === asset.symbol}
-            onClick={() => setSelectedSymbol(asset.symbol)}
-            onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedSymbol(asset.symbol); } }}
-            className="cursor-pointer">
-            <circle cx={x} cy={y} r={selectedSymbol === asset.symbol ? 16 : 12} fill="#111b1b" stroke={group.color} strokeWidth={selectedSymbol === asset.symbol ? 2 : 1} />
-            <text x={x} y={y + 3} textAnchor="middle" fill={group.color} fontSize={asset.symbol.length > 5 ? 6 : 8} fontFamily="monospace">{asset.symbol}</text>
-          </g>;
-        }))}
-      </svg>
-      <div>
-        <div className="space-y-2 border-b border-edge pb-4 font-mono text-[10px] uppercase tracking-wider">
-          {groups.map((group) => <div key={group.label} className="flex justify-between gap-3"><span style={{ color: group.color }}>◯ {group.label}</span><span className="text-muted">{group.tokens.length}</span></div>)}
-        </div>
-        <p className="mt-3 text-[11px] leading-5 text-muted">Direct: residual &lt; −2% at T. Delayed: residual &lt; −2% at T+1h. Tokens can appear in both rings. Outer: neither threshold breached. Descriptive, not causal.{shock.aftershockWave.solMove !== null && shock.aftershockWave.solMove > 0 ? " SOL bounced in the following hour." : ""}</p>
-        {missing.length > 0 && <p className="mt-2 text-[11px] text-amber">Insufficient observations for classification: {missing.map((asset) => asset.symbol).join(", ")}.</p>}
-        <div className="mt-5 min-h-[150px] border border-edge bg-[#0a1114] p-4">
-          {selected ? <>
-            <div className="flex justify-between"><strong className="font-mono text-sm text-slate-100">{selected.symbol}</strong><span className="text-xs text-muted">{selected.sector}</span></div>
-            <div className="mt-3 grid grid-cols-2 gap-3 font-mono text-[10px] text-muted">
-              <span>OLS β <b className="text-slate-200">{selected.beta.toFixed(2)}</b></span><span>R² <b className="text-slate-200">{selected.rSquared.toFixed(2)}</b></span>
-              <span>T residual <b className="text-slate-200">{pct(primary?.residual[selected.symbol])}</b></span><span>T+1 residual <b className="text-slate-200">{pct(next?.residual[selected.symbol])}</b></span>
-            </div>
-            <p className="mt-4 font-mono text-[9px] uppercase text-muted">Top same-hour residual peers · all hours</p>
-            <p className="mt-1 text-xs text-slate-300">{peers.length ? peers.map((peer) => `${peer.symbol} ${peer.value.toFixed(2)}`).join(" · ") : "Insufficient shared data"}</p>
-          </> : <p className="text-xs leading-5 text-muted">Select a token node to inspect its SOL exposure, residual moves, and historical same-hour peers.</p>}
-        </div>
+  return <div className="grid items-center gap-5 px-4 py-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(250px,0.9fr)] sm:px-6">
+    <svg viewBox="0 0 680 680" className="mx-auto w-full max-w-[650px]" role="group" aria-label="Concentric blast radius map. Select a token for details.">
+      <circle cx="340" cy="340" r="265" fill="#aebfc2" fillOpacity=".025" stroke={severityRamp.MINOR} strokeOpacity=".7" strokeWidth="1.5" />
+      <circle cx="340" cy="340" r="190" fill="#e1bd79" fillOpacity=".035" stroke={severityRamp.MODERATE} strokeOpacity=".75" strokeWidth="1.5" />
+      <circle cx="340" cy="340" r="115" fill="#f08078" fillOpacity=".05" stroke={severityRamp.SEVERE} strokeOpacity=".8" strokeWidth="1.5" />
+      <path d="M340 35V645M35 340H645" stroke="#455155" strokeWidth="1" />
+      <circle cx="340" cy="340" r="72" fill="#241b1b" stroke={severityRamp.SEVERE} strokeWidth="1.5" />
+      <text x="340" y="316" textAnchor="middle" fill="#d2dada" fontSize="11" fontFamily="var(--font-mono)">SOL BETA SHOCK</text>
+      <text x="340" y="332" textAnchor="middle" fill="#d2dada" fontSize="11" fontFamily="var(--font-mono)">EPICENTER</text>
+      <text x="340" y="355" textAnchor="middle" fill="#fff" fontSize="18" fontFamily="var(--font-mono)">{pct(shock.solMove)}</text>
+      <text x="340" y="376" textAnchor="middle" fill={magnitudeTier(magnitude?.value ?? null) ? severityRamp[magnitudeTier(magnitude?.value ?? null)!] : "#b0bfc1"} fontSize="15" fontFamily="var(--font-mono)">M {magnitude?.value.toFixed(1) ?? "—"}</text>
+      {groups.flatMap((group) => group.tokens.map((asset, index) => {
+        const angle = -Math.PI / 2 + 2 * Math.PI * index / group.tokens.length;
+        const radius = group.radius + (group.tokens.length > 13 ? (index % 2 ? 18 : -10) : 0);
+        const x = 340 + radius * Math.cos(angle), y = 340 + radius * Math.sin(angle);
+        const dual = group.radius === 115 && (next?.residual[asset.symbol] ?? Infinity) < -0.02;
+        return <g key={asset.symbol} role="button" tabIndex={0} aria-label={`${asset.symbol}, ${dual ? "direct and delayed impact" : group.label}`} aria-pressed={selectedSymbol === asset.symbol}
+          onClick={() => setSelectedSymbol(asset.symbol)}
+          onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedSymbol(asset.symbol); } }}
+          className="map-node">
+          {selectedSymbol === asset.symbol && <path d={`M${x - 33} ${y}h7 M${x + 26} ${y}h7 M${x} ${y - 33}v7 M${x} ${y + 26}v7`} stroke="#fff" strokeWidth="2" />}
+          <circle cx={x} cy={y} r="23" fill="#11161a" stroke={group.color} strokeWidth="1.5" />
+          {dual && <circle cx={x} cy={y} r="26" fill="none" stroke={severityRamp.MODERATE} strokeWidth="1.5" />}
+          <text x={x} y={y + 7} textAnchor="middle" fill="#f5f7f6" fontSize="22" fontFamily="var(--font-mono)" textLength={asset.symbol.length > 3 ? 40 : undefined} lengthAdjust="spacingAndGlyphs">{asset.symbol}</text>
+        </g>;
+      }))}
+    </svg>
+    <div>
+      <div className="space-y-3 border-b border-edge pb-4 font-mono text-xs">
+        {groups.map((group) => <div key={group.label} className="flex justify-between gap-3"><span style={{ color: group.color }}>◯ {group.label}</span><span>{group.tokens.length}</span></div>)}
+        <div className="text-muted">◎ Double outline = direct and delayed impact</div>
+      </div>
+      <p className="mt-3 text-xs leading-5 text-muted">Direct and delayed: residual &lt; −2% in the respective hour. Dual-impact tokens appear once in the inner ring. Shielded: neither threshold breached. Descriptive, not causal.{shock.aftershockWave.solMove !== null && shock.aftershockWave.solMove > 0 ? " SOL bounced in the following hour." : ""}</p>
+      {missing.length > 0 && <p className="mt-2 text-xs text-amber">Missing either hour: {missing.map((asset) => asset.symbol).join(", ")}.</p>}
+      <div className="mt-5 min-h-[150px] border-l-2 border-amber bg-canvas p-4">
+        {selected ? <>
+          <div className="flex justify-between"><strong className="font-mono text-base text-slate-100">{selected.symbol}</strong><span className="text-xs text-muted">{selected.sector}</span></div>
+          <div className="mt-3 grid grid-cols-2 gap-3 font-mono text-xs text-muted">
+            <span>OLS β <b className="text-slate-200">{selected.beta.toFixed(2)}</b></span><span>R² <b className="text-slate-200">{selected.rSquared.toFixed(2)}</b></span>
+            <span>T residual <b className="text-slate-200">{pct(primary?.residual[selected.symbol])}</b></span><span>T+1 residual <b className="text-slate-200">{pct(next?.residual[selected.symbol])}</b></span>
+          </div>
+          <p className="mt-4 font-mono text-xs uppercase text-muted">Top same-hour residual peers · all hours</p>
+          <p className="mt-1 text-xs text-slate-300">{peers.length ? peers.map((peer) => `${peer.symbol} ${peer.value.toFixed(2)}`).join(" · ") : "Insufficient shared data"}</p>
+        </> : <p className="text-xs leading-5 text-muted">Select a token node to inspect its SOL exposure, residual moves, and historical same-hour peers.</p>}
       </div>
     </div>
-  );
+  </div>;
+}
+
+function Sparkline({ shock, observations }: { shock: ShockWave; observations: ReturnObservation[] }) {
+  const points = observations.filter((item) => Math.abs(item.timestamp - shock.timestamp) <= 6 * 3_600_000);
+  const max = Math.max(0.01, ...points.map((point) => Math.abs(point.sol)));
+  const path = points.map((point, index) => {
+    const x = (point.timestamp - shock.timestamp) / 3_600_000 * 20 + 130;
+    const y = 45 - point.sol / max * 35;
+    return `${index === 0 || point.timestamp - points[index - 1].timestamp !== 3_600_000 ? "M" : "L"}${x},${y}`;
+  }).join(" ");
+  return <svg viewBox="0 0 260 90" className="h-20 w-full" role="img" aria-label="SOL hourly log returns in the event window, six hours before and after the selected hour">
+    <path d="M10 45H250" stroke="#657578" strokeWidth="1" /><path d="M130 5V85" stroke="#e1bd79" strokeWidth="1" strokeDasharray="3 3" /><path d={path} fill="none" stroke="#f08078" strokeWidth="2" />
+  </svg>;
 }
 
 export function Bulletin({ shock, observations, source, refreshedAt }: {
@@ -114,6 +143,8 @@ export function Bulletin({ shock, observations, source, refreshedAt }: {
 }) {
   const [status, setStatus] = useState("");
   const magnitude = shockMagnitude(shock, observations);
+  const tier = magnitudeTier(magnitude?.value ?? null);
+  const losses = shock.firstBlast.filter((asset) => asset.worseThanBeta).slice(0, 5);
   const bulletin = {
     title: "Aftershock / Seismic event bulletin",
     source: source === "demo" ? "DEMO SNAPSHOT — not market data" : "CoinGecko live snapshot",
@@ -127,14 +158,10 @@ export function Bulletin({ shock, observations, source, refreshedAt }: {
     aftershockResidualLosses: shock.aftershockWave.assets.map(({ symbol, adjustedReturn }) => ({ symbol, adjustedReturn })),
     methodology: "Hourly log returns; residual = token return − OLS beta × SOL return. M = 1 + 8 × (0.40 × min(max(−SOL, 0)/0.10, 1) + 0.35 × primary breadth + 0.25 × next-hour breadth). Breadth is the share of observed tokens with residual < −0.02. Descriptive, not predictive.",
   };
-  const markdown = `# ${bulletin.title}\n\n${bulletin.source}\n\n- Event: ${hour(shock.timestamp)}\n- Shock magnitude: ${magnitude ? `M ${magnitude.value.toFixed(1)}` : "unavailable"}\n- SOL at T: ${pct(shock.solMove)}\n- Primary residual losses >2%: ${magnitude ? `${magnitude.primaryCount}/${magnitude.primaryTotal}` : "unavailable"}\n- Worst at T: ${bulletin.primaryResidualLosses.slice(0, 3).map((asset) => `${asset.symbol} ${pct(asset.adjustedReturn)}`).join(", ") || "none observed"}\n- SOL at T+1h: ${pct(shock.aftershockWave.solMove)}\n- Delayed residual losses >2%: ${magnitude ? `${magnitude.delayedCount}/${magnitude.delayedTotal}` : "unavailable"}\n- Refreshed: ${refreshedAt}\n\n${bulletin.methodology}\n\nData powered by CoinGecko API.`;
+  const markdown = `# ${bulletin.title}\n\n${bulletin.source}\n\n- Event: ${hour(shock.timestamp)}\n- Shock magnitude: ${magnitude ? `M ${magnitude.value.toFixed(1)} ${tier}` : "unavailable"}\n- SOL at T: ${pct(shock.solMove)}\n- Primary residual losses >2%: ${magnitude ? `${magnitude.primaryCount}/${magnitude.primaryTotal}` : "unavailable"}\n- Worst at T: ${losses.map((asset) => `${asset.symbol} ${pct(asset.adjustedReturn)}`).join(", ") || "none observed"}\n- SOL at T+1h: ${pct(shock.aftershockWave.solMove)}\n- Delayed residual losses >2%: ${magnitude ? `${magnitude.delayedCount}/${magnitude.delayedTotal}` : "unavailable"}\n- Refreshed: ${hour(Date.parse(refreshedAt))}\n\n${bulletin.methodology}\n\nData powered by CoinGecko API.`;
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(markdown);
-      setStatus("Markdown copied.");
-    } catch {
-      setStatus("Clipboard unavailable. Use JSON export or your browser's print function.");
-    }
+    try { await navigator.clipboard.writeText(markdown); setStatus("Markdown copied."); }
+    catch { setStatus("Clipboard unavailable. Use JSON export or print."); }
   }
   function download() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(bulletin, null, 2)], { type: "application/json" }));
@@ -142,25 +169,32 @@ export function Bulletin({ shock, observations, source, refreshedAt }: {
     anchor.href = url;
     anchor.download = `aftershock-${new Date(shock.timestamp).toISOString().slice(0, 13).replace("T", "-")}.json`;
     anchor.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setStatus("JSON exported.");
   }
-  return (
-    <section className="bulletin mt-5 border border-[#665440] bg-[#111819] p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div><div className="font-mono text-[10px] uppercase tracking-[0.18em] text-amber">Aftershock / seismic event bulletin</div><h2 className="mt-2 text-xl text-slate-100">{hour(shock.timestamp)}</h2><p className="mt-1 text-xs text-muted">{bulletin.source} · refreshed {refreshedAt}</p></div>
-        <MagnitudeBadge shock={shock} observations={observations} />
-      </div>
-      <div className="mt-5 grid grid-cols-2 gap-4 border-y border-edge py-4 sm:grid-cols-4">
-        {[["SOL / T", pct(shock.solMove)], ["Primary breadth", magnitude ? `${magnitude.primaryCount} / ${magnitude.primaryTotal}` : "—"], ["SOL / T+1h", pct(shock.aftershockWave.solMove)], ["Aftershock breadth", magnitude ? `${magnitude.delayedCount} / ${magnitude.delayedTotal}` : "—"]].map(([label, value]) => <div key={label}><div className="font-mono text-[9px] uppercase text-muted">{label}</div><div className="mt-1 font-mono text-lg text-slate-100">{value}</div></div>)}
-      </div>
-      <p className="mt-3 text-[11px] leading-5 text-muted">Hourly log returns · breadth: observed tokens &gt;2% below SOL beta · descriptive, not predictive. Data powered by CoinGecko API.</p>
-      <div className="no-print mt-4 flex flex-wrap gap-2">
-        <button type="button" onClick={() => void copy()} className="border border-amber/50 bg-amber/10 px-3 py-2 font-mono text-[10px] uppercase text-amber">Copy shock bulletin</button>
-        <button type="button" onClick={download} className="border border-edge px-3 py-2 font-mono text-[10px] uppercase text-slate-300">Export JSON</button>
-        <button type="button" onClick={() => window.print()} className="border border-edge px-3 py-2 font-mono text-[10px] uppercase text-slate-300">Print event card</button>
-      </div>
-      <p className="no-print mt-2 min-h-4 text-xs text-amber" role="status">{status}</p>
-    </section>
-  );
+  async function png() {
+    try { await document.fonts.ready; await exportBulletinImage(shock, observations, source); setStatus("PNG exported at 1600 × 900."); }
+    catch (error) { setStatus(error instanceof Error ? error.message : "PNG export failed."); }
+  }
+  return <section className="bulletin mt-5 border border-edge bg-panel p-5 sm:p-8">
+    <div className="bulletin-head flex flex-wrap items-start justify-between gap-4">
+      <div><div className="font-mono text-xs uppercase tracking-wider text-amber">Aftershock / seismic event bulletin</div><h2 className="mt-2 text-2xl">SOL beta shock epicenter</h2><p className="mt-1 text-sm text-muted">{hour(shock.timestamp)} · refreshed {hour(Date.parse(refreshedAt))}</p><p className="mt-2 font-mono text-xs text-amber">{bulletin.source}</p></div>
+      <div className="bulletin-hero" style={{ color: tier ? severityRamp[tier] : "#b0bfc1" }}><strong>M {magnitude?.value.toFixed(1) ?? "—"}</strong><span>{tier ?? "UNAVAILABLE"}</span></div>
+    </div>
+    <div className="bulletin-metrics mt-5 grid grid-cols-2 gap-4 border-y border-edge py-4 sm:grid-cols-4">
+      {[["SOL / T", pct(shock.solMove)], ["First blast / T", magnitude ? `${magnitude.primaryCount} / ${magnitude.primaryTotal}` : "—"], ["SOL / T+1h", pct(shock.aftershockWave.solMove)], ["Aftershock / T+1h", magnitude ? `${magnitude.delayedCount} / ${magnitude.delayedTotal}` : "—"]].map(([label, value]) => <div key={label}><div className="font-mono text-xs uppercase text-muted">{label}</div><div className="mt-1 font-mono text-xl">{value}</div></div>)}
+    </div>
+    <div className="bulletin-detail grid gap-4 py-4 sm:grid-cols-2">
+      <div><h3 className="font-mono text-xs uppercase text-muted">Most affected / T residual</h3><p className="mt-2 text-sm">{losses.length ? losses.map((asset) => `${asset.symbol} ${pct(asset.adjustedReturn)}`).join(" · ") : "No qualifying losses observed"}</p></div>
+      <div><h3 className="font-mono text-xs uppercase text-muted">SOL / event window ±6h</h3><Sparkline shock={shock} observations={observations} /></div>
+    </div>
+    <p className="bulletin-foot text-xs leading-5 text-muted">Hourly log returns · breadth: observed tokens &gt;2% below SOL beta · descriptive, not predictive.<br /><strong>Data powered by CoinGecko API</strong></p>
+    <div className="no-print mt-4 flex flex-wrap gap-2">
+      <button type="button" onClick={() => void copy()} className="control-button">Copy shock bulletin</button>
+      <button type="button" onClick={download} className="control-button">Export JSON</button>
+      <button type="button" onClick={() => void png()} className="control-button">Export PNG</button>
+      <button type="button" onClick={() => window.print()} className="control-button">Print event card</button>
+    </div>
+    <p className="no-print mt-2 min-h-4 text-xs text-amber" role="status">{status}</p>
+  </section>;
 }
