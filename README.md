@@ -22,14 +22,14 @@ The UI shows the exact refresh time in UTC and local time when available, SOL be
 
 ## Docker
 
-Build the production image and pass runtime configuration from your local environment file:
+Build the production image and pass runtime configuration from your local environment file. The container binds to localhost; run it behind a Cloudflare Tunnel instead of exposing port 3000 publicly:
 
 ```bash
 docker build -t aftershock .
-docker run -p 3000:3000 --env-file .env.local aftershock
+docker run -p 127.0.0.1:3000:3000 --init --restart unless-stopped --env-file .env.local aftershock
 ```
 
-The container's cache is ephemeral unless backed by persistent storage.
+Docker's `--env-file` does not strip quotes or process `export`; use plain `KEY=VALUE` lines. Set `COINGECKO_API_KEY` for live data and `COINGECKO_PLAN` to `demo` or `pro` as appropriate. The `/api/health` endpoint is used by the container health check. The container's cache is ephemeral unless backed by persistent storage.
 
 ## Attribution
 
