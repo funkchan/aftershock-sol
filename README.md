@@ -18,6 +18,12 @@ If the key is missing or live requests fail, Aftershock serves a clearly marked,
 
 All API keys and CoinGecko calls remain server-side in Route Handlers and server modules; no credentials are sent to the browser. The UI shows the exact refresh time in UTC and local time when available, SOL beta/R², raw and SOL-adjusted return modes, same-hour residual correlation clusters, drawdown-hour clusters, and selected-hour shock details.
 
+## Observatory methodology
+
+Returns are hourly log returns. The residual is token return minus its full-window OLS SOL beta times SOL return. The illustrative **Shock Magnitude** is `1 + 8 × (0.40 × D + 0.35 × B_T + 0.25 × B_T+1)`, where `D = min(max(-SOL return at T, 0) / 0.10, 1)` and each breadth `B` is the number of tokens with residual strictly below -2% divided by the number observed in that hour. The displayed value is rounded to one decimal; it ranges from 1 to 9, is not a physical earthquake magnitude, and is unavailable if either hour has no token observations.
+
+The ShakeMap shows tokens below -2% residual at T in the inner ring and tokens below -2% at T+1h in the second ring; a token can appear in both. The outer ring shows tokens that breached neither threshold. Tokens missing either hour are listed separately, even if they qualify for a ring based on the hour available. Same-hour peer rankings use Pearson residual correlations across all available hours, not correlations inferred from one observation. The matrix's drawdown window is the worst 10% of SOL hours. The bulletin can be copied as Markdown, exported as JSON, or printed as a standalone event card; demo data remains explicitly labeled.
+
 ```bash
 npm run typecheck
 npm test

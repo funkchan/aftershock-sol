@@ -7,6 +7,7 @@ import {
   solAdjustedResidual,
   type PriceCandle,
 } from "@/lib/contagion";
+import { shockMagnitude } from "@/lib/observatory";
 
 const hour = 3_600_000;
 
@@ -61,4 +62,30 @@ test("shock detector compares first-hour residual damage with the following hour
   assert.equal(shock.aftershockWave.timestamp, timestamp + hour);
   assert.ok(shock.aftershockWave.solMove !== null && shock.aftershockWave.solMove > 0);
   assert.ok(shock.aftershockWave.assets.some((asset) => asset.symbol === "TEST"));
+  const magnitude = shockMagnitude(shock, analysis.observations);
+  assert.ok(magnitude);
+  assert.equal(magnitude.primaryCount, 1);
+  assert.equal(magnitude.delayedCount, 1);
+  assert.ok(Math.abs(magnitude.value - (1 + 8 * (0.4 * 0.8 + 0.35 + 0.25))) < 1e-10);
+  assert.equal(shockMagnitude(shock, analysis.observations.filter((item) => item.timestamp !== timestamp + hour)), null);
+});
+
+test("magnitude uses each hour's observed breadth and caps SOL severity", () => {
+  const start = Date.UTC(2026, 0, 1);
+  const sol = [-0.2, 0.01, 0.02, -0.01];
+  const analysis = analyzeContagion(candlesFromReturns(sol, start), [
+    { token: { symbol: "A", name: "A", sector: "AI" }, candles: candlesFromReturns([-0.3, -0.1, 0.01, 0.01], start) },
+    { token: { symbol: "B", name: "B", sector: "Meme" }, candles: candlesFromReturns([-0.1, 0.1, 0.01, 0.01], start) },
+  ]);
+  const shock = analysis.shocks.find((item) => item.timestamp === start + hour);
+  assert.ok(shock);
+  const observations = analysis.observations.map((item) => item.timestamp === start + 2 * hour
+    ? { ...item, residual: { A: -0.03 } }
+    : item.timestamp === start + hour ? { ...item, residual: { A: -0.03, B: -0.02 } } : item);
+  const magnitude = shockMagnitude(shock, observations);
+  assert.ok(magnitude);
+  assert.equal(magnitude.severity, 1);
+  assert.equal(magnitude.primaryCount, 1);
+  assert.equal(magnitude.delayedTotal, 1);
+  assert.equal(magnitude.value, 1 + 8 * (0.4 + 0.35 / 2 + 0.25));
 });

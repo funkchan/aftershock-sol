@@ -1,15 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Activity, AudioLines, ChevronDown, CircleHelp, Crosshair, ExternalLink, Radio, Waves,
 } from "lucide-react";
 import {
-  Area, CartesianGrid, ComposedChart, ReferenceLine, ResponsiveContainer,
+  Area, CartesianGrid, ComposedChart, ReferenceArea, ReferenceLine, ResponsiveContainer,
   Tooltip, XAxis, YAxis,
 } from "recharts";
 import type { CorrelationMatrix, ShockWave } from "@/lib/contagion";
 import type { SeismographResponse } from "@/lib/seismograph";
+import { Bulletin, MagnitudeBadge, ShakeMap, ShockCards } from "@/components/observatory";
 
 type ReturnMode = "raw" | "residual";
 type CorrelationWindow = "allHours" | "drawdownHours";
@@ -87,15 +88,23 @@ function Toggle<T extends string>({ value, options, onChange }: {
 
 function correlationStyle(value: number | null) {
   if (value === null) return { backgroundColor: "#151d1d", color: "#67716d" };
-  const hue = 8 + ((value + 1) / 2) * 112;
-  const lightness = 19 + Math.abs(value) * 28;
+  const strength = Math.min(1, Math.abs(value));
+  const base = [26, 35, 36];
+  const target = value < 0 ? [202, 93, 79] : [102, 166, 152];
+  const rgb = base.map((channel, index) => Math.round(channel + (target[index] - channel) * strength));
   return {
-    backgroundColor: `hsl(${hue} 42% ${lightness}%)`,
+    backgroundColor: `rgb(${rgb.join(",")})`,
     color: Math.abs(value) > 0.62 ? "#0b1110" : "#c8d2c9",
   };
 }
 
-function ClusterHeatmap({ matrix }: { matrix: CorrelationMatrix }) {
+function ClusterHeatmap({ matrix, assets }: { matrix: CorrelationMatrix; assets: SeismographResponse["assets"] }) {
+  const [highlight, setHighlight] = useState<{ row: number; col: number } | null>(null);
+  const sectorOrder = ["DeFi", "Meme", "AI"];
+  const indices = matrix.symbols.map((_, index) => index).sort((a, b) =>
+    sectorOrder.indexOf(assets.find((asset) => asset.symbol === matrix.symbols[a])?.sector ?? "")
+    - sectorOrder.indexOf(assets.find((asset) => asset.symbol === matrix.symbols[b])?.sector ?? ""));
+  const symbols = indices.map((index) => matrix.symbols[index]);
   const minWidth = 34 + matrix.symbols.length * 19;
   return (
     <div className="overflow-x-auto pb-2" aria-label="Same-hour SOL-adjusted correlation matrix">
@@ -104,17 +113,19 @@ function ClusterHeatmap({ matrix }: { matrix: CorrelationMatrix }) {
         gridTemplateColumns: `34px repeat(${matrix.symbols.length}, minmax(16px, 1fr))`,
       }}>
         <div />
-        {matrix.symbols.map((symbol) => <div key={symbol} className="flex items-end justify-center pb-1 font-mono text-[8px] text-muted">{symbol}</div>)}
-        {matrix.symbols.map((symbol, row) => (
+        {symbols.map((symbol) => <div key={symbol} title={`${symbol} · ${assets.find((asset) => asset.symbol === symbol)?.sector}`} className="flex items-end justify-center pb-1 font-mono text-[8px] text-muted">{symbol}</div>)}
+        {symbols.map((symbol, row) => (
           <div key={symbol} className="contents">
-            <div className="flex items-center font-mono text-[8px] text-muted">{symbol}</div>
-            {matrix.values[row].map((value, col) => (
-              <div key={`${symbol}-${matrix.symbols[col]}`} title={`${symbol} / ${matrix.symbols[col]}: ${value?.toFixed(2) ?? "insufficient data"}`}
-                style={correlationStyle(value)}
+            <div title={assets.find((asset) => asset.symbol === symbol)?.sector} className="flex items-center font-mono text-[8px] text-muted">{symbol}</div>
+            {indices.map((originalCol, col) => {
+              const value = matrix.values[indices[row]][originalCol];
+              return <div key={`${symbol}-${symbols[col]}`} title={`${symbol} / ${symbols[col]}: ${value?.toFixed(2) ?? "insufficient data"}`}
+                onMouseEnter={() => setHighlight({ row, col })} onMouseLeave={() => setHighlight(null)}
+                style={{ ...correlationStyle(value), opacity: highlight && highlight.row !== row && highlight.col !== col ? 0.4 : 1 }}
                 className="flex aspect-square items-center justify-center font-mono text-[7px] sm:text-[8px]">
                 {value === null ? "—" : value.toFixed(1)}
-              </div>
-            ))}
+              </div>;
+            })}
           </div>
         ))}
       </div>
@@ -156,7 +167,7 @@ function ShockBreakdown({ shock }: { shock: ShockWave | null }) {
             <span className="font-mono text-xs text-[#ee8879]">SOL {percent(shock.aftershockWave.solMove)}</span>
           </div>
           <p className="mb-3 text-[11px] text-muted">Next hourly close · descriptive follow-through only</p>
-          {delayedDamage.length ? delayedDamage.map((asset) => <AssetMove key={asset.symbol} asset={asset} />) : <p className="py-3 text-xs text-[#9aa89e]">No tokens showed residual damage greater than 2% in the next hour.</p>}
+          {delayedDamage.length ? delayedDamage.map((asset) => <AssetMove key={asset.symbol} asset={asset} />) : <p className="py-3 text-xs text-[#9aa89e]">{shock.aftershockWave.solMove === null ? "Next-hour observations are unavailable." : "No observed tokens showed residual damage greater than 2% in the next hour."}</p>}
           <div className="mt-3 font-mono text-[9px] uppercase tracking-wider text-muted">{shock.aftershockWave.assets.length} delayed residual losses &gt;2%</div>
         </div>
       </div>
@@ -171,20 +182,23 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
   const [returnMode, setReturnMode] = useState<ReturnMode>("residual");
   const [correlationWindow, setCorrelationWindow] = useState<CorrelationWindow>("allHours");
   const [scrubHour, setScrubHour] = useState(initialData.selectedShock?.timestamp ?? initialData.windowEnd);
+  const requestId = useRef(0);
 
   async function selectHour(timestamp: number) {
+    const id = ++requestId.current;
     setLoading(true);
     setError("");
     try {
       const response = await fetch(`/api/seismograph?hour=${timestamp}`);
       if (!response.ok) throw new Error("Could not load the selected UTC hour.");
       const next: SeismographResponse = await response.json();
+      if (id !== requestId.current) return;
       setData(next);
       if (next.selectedShock) setScrubHour(next.selectedShock.timestamp);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not load the selected UTC hour.");
+      if (id === requestId.current) setError(caught instanceof Error ? caught.message : "Could not load the selected UTC hour.");
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }
 
@@ -235,8 +249,8 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
         <div className="mb-8 flex flex-wrap items-end justify-between gap-5">
           <div>
             <div className={`${mono} mb-3 flex items-center gap-2 text-acid`}><span className="h-1.5 w-1.5 bg-acid" /> Solana ecosystem / Event analysis</div>
-            <h1 className="text-[32px] font-medium leading-tight tracking-[-0.045em] text-[#f0f3ed] sm:text-[42px]">Every crash has an aftershock<span className="text-acid">.</span></h1>
-            <p className="mt-3 max-w-xl text-sm leading-6 text-[#8b9995]">First Blast (T) vs. Aftershock Wave (T+1h). A descriptive post-mortem, not a lead-lag forecast.</p>
+            <h1 className="text-[32px] font-medium leading-tight tracking-[-0.045em] text-[#f0f3ed] sm:text-[42px]">Solana Market Seismograph<span className="text-amber">.</span></h1>
+            <p className="mt-3 max-w-xl text-sm leading-6 text-[#8b9995]">An observatory for market shocks. Trace the primary impact at T and its aftershock at T+1h.</p>
           </div>
           <div className="flex items-center gap-3 border border-edge bg-panel px-3 py-2.5">
             <span className={`h-2 w-2 rounded-full ${sourceIsLive ? "bg-acid shadow-[0_0_10px_#d8f36a]" : "bg-amber"}`} />
@@ -255,6 +269,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
               <label htmlFor="event" className="sr-only">Select detected shock hour</label>
               <select id="event" value={selectedEventId} disabled={loading} onChange={(event) => void selectHour(Number(event.target.value))}
                 className="max-w-[310px] cursor-pointer appearance-none bg-transparent pr-7 text-sm font-medium text-slate-100 outline-none focus-visible:ring-1 focus-visible:ring-acid disabled:opacity-50">
+                {selectedShock && !shockEvents.some((shock) => shock.timestamp === selectedShock.timestamp) && <option value={selectedShock.timestamp} className="bg-panel">{formatHour(selectedShock.timestamp)} UTC · inspected hour</option>}
                 {shockEvents.map((shock) => <option key={shock.timestamp} value={shock.timestamp} className="bg-panel">{formatHour(shock.timestamp)} UTC · SOL {percent(shock.solMove)} · {shock.residualBreadth} residual shocks</option>)}
               </select>
               <ChevronDown size={15} className="pointer-events-none absolute right-0 top-0.5 text-muted" />
@@ -265,27 +280,45 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
         {error && <p role="alert" className="mb-5 border border-red-900 bg-red-950/30 px-4 py-3 text-sm text-red-300">{error}</p>}
 
         <section className="mb-5 border border-edge bg-panel">
-          <PanelHeading index="01" detail="Hourly UTC closes · 14 day window" title="The seismograph" />
+          <PanelHeading index="01" detail="Hourly UTC closes · 14 day window" title="Drum recorder / seismogram" />
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5 sm:px-6">
             <div><div className="text-sm text-[#d9e0d9]">Same-hour returns</div><div className="mt-1 text-xs text-muted">{returnMode === "raw" ? "Raw token return vs. SOL" : "OLS SOL-beta-adjusted residual return"}</div></div>
             <Toggle value={returnMode} onChange={setReturnMode} options={[{ value: "raw", label: "Raw Returns" }, { value: "residual", label: "SOL-Adjusted" }]} />
           </div>
-          <div className="h-[280px] w-full pr-4 pt-5 sm:h-[320px]" aria-label="Hourly SOL and ecosystem returns over the fourteen day window">
+          <div className="seismogram relative mx-5 mt-5 h-[280px] pr-4 pt-5 sm:mx-6 sm:h-[320px]" tabIndex={0} role="group" aria-label="Hourly returns seismogram. Use left and right arrow keys to inspect adjacent observations."
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              const index = observations.findIndex((item) => item.timestamp === (selectedShock?.timestamp ?? scrubHour));
+              const next = observations[Math.max(0, Math.min(observations.length - 1, index + (event.key === "ArrowRight" ? 1 : -1)))];
+              if (next) void selectHour(next.timestamp);
+            }}>
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={chartData} margin={{ top: 10, right: 8, left: -12, bottom: 0 }}>
-                <CartesianGrid vertical={false} stroke="#25302e" strokeDasharray="3 5" />
+                <CartesianGrid stroke="#283632" strokeOpacity={0.65} />
                 <XAxis dataKey="timestamp" tickFormatter={(value: number) => new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" })}
                   tick={{ fill: "#71807c", fontSize: 10, fontFamily: "monospace" }} axisLine={false} tickLine={false} minTickGap={45} dy={10} />
                 <YAxis tickFormatter={(value: number) => `${value.toFixed(0)}%`} tick={{ fill: "#71807c", fontSize: 10, fontFamily: "monospace" }} axisLine={false} tickLine={false} />
-                <Tooltip labelFormatter={(value) => formatHour(Number(value))} formatter={(value, name) => [`${Number(value).toFixed(2)}%`, name]}
+                <Tooltip cursor={{ stroke: "#d8c49b", strokeWidth: 1, strokeDasharray: "2 4" }} labelFormatter={(value) => `${formatHour(Number(value))} UTC`} formatter={(value, name) => [`${Number(value).toFixed(2)}%`, name]}
                   contentStyle={{ background: "#111a1b", border: "1px solid #35433e", fontSize: 11, fontFamily: "monospace" }} labelStyle={{ color: "#b2beb4" }} />
+                {selectedShock && <ReferenceArea x1={selectedShock.timestamp} x2={selectedShock.timestamp + 3_600_000} fill="#e36b5f" fillOpacity={0.23} />}
+                {selectedShock && <ReferenceArea x1={selectedShock.timestamp + 3_600_000} x2={selectedShock.timestamp + 7_200_000} fill="#efb867" fillOpacity={0.19} />}
                 {selectedShock && <ReferenceLine x={selectedShock.timestamp} stroke="#d8f36a" strokeDasharray="3 4" />}
                 <Area type="monotone" dataKey="assets" name={returnMode === "raw" ? "Mean raw token return" : "Mean SOL-adjusted return"}
                   stroke="#dd9f59" strokeWidth={1.4} fill="none" connectNulls={false} dot={false} />
                 <Area type="monotone" dataKey="sol" name="SOL return" stroke="#ee776e" strokeWidth={1.8} fill="none" connectNulls={false} dot={false} />
               </ComposedChart>
             </ResponsiveContainer>
+            <div className="absolute left-[48px] right-6 top-1 h-4" aria-label="Shock event pins">
+              {shockEvents.map((shock) => <button key={shock.timestamp} type="button" onClick={() => void selectHour(shock.timestamp)}
+                title={`Inspect ${formatHour(shock.timestamp)} UTC`} aria-label={`Inspect shock ${formatHour(shock.timestamp)} UTC`}
+                className="absolute -translate-x-1/2 text-[12px] leading-none text-amber hover:text-white focus-visible:z-10 focus-visible:outline focus-visible:outline-amber"
+                style={{ left: `${100 * (shock.timestamp - data.windowStart) / Math.max(1, data.windowEnd - data.windowStart)}%` }}>◆</button>)}
+            </div>
           </div>
+          <div className="flex flex-wrap gap-4 px-6 pt-3 font-mono text-[9px] uppercase tracking-wider text-muted"><span className="text-[#ee8879]">■ Primary shock / T</span><span className="text-amber">■ Aftershock wave / T+1h</span><span>← → scrub hours · select a pin</span></div>
+          <div className="px-5 pb-2 pt-5 font-mono text-[10px] uppercase tracking-wider text-muted sm:px-6">Detected events / select to inspect</div>
+          <ShockCards shocks={shockEvents} selected={selectedShock?.timestamp} observations={observations} onSelect={(timestamp) => void selectHour(timestamp)} />
           <div className="mt-5 grid grid-cols-2 divide-x divide-edge border-t border-edge sm:grid-cols-4">
             <Metric label="Worst SOL hour" value={percent(worstSolHour)} note="Hourly log return" accent="text-[#f18a72]" />
             <Metric label="Assets analyzed" value={String(data.assets.length).padStart(2, "0")} note={`of ${22} curated tokens`} />
@@ -305,21 +338,27 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
           </div>
         </section>
 
+        {selectedShock && <section className="mb-5 border border-edge bg-panel">
+          <PanelHeading index="02" detail="Selected event / interactive impact field" title="Blast-radius ShakeMap" />
+          <ShakeMap shock={selectedShock} observations={observations} assets={data.assets} matrix={data.residualCorrelations.allHours} />
+        </section>}
+
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(390px,1fr)]">
           <section className="min-w-0 border border-edge bg-panel">
-            <PanelHeading index="02" detail="Same-hour SOL-adjusted clusters" title="Correlation matrix" />
+            <PanelHeading index="03" detail="Same-hour correlations by sector" title="Faultline correlation matrix" />
             <div className="px-5 pb-5 pt-5 sm:px-6">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-sm text-[#d9e0d9]">Pairwise Pearson correlations</div>
-                  <div className="mt-1 text-[11px] text-muted">Historical split-half stability ~0.70 · descriptive, not predictive</div>
+                  <div className="mt-1 text-[11px] text-muted">Grouped by DeFi / Meme / AI · descriptive, not predictive</div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Toggle value={returnMode} onChange={setReturnMode} options={[{ value: "raw", label: "Raw" }, { value: "residual", label: "SOL-adjusted" }]} />
-                  <Toggle value={correlationWindow} onChange={setCorrelationWindow} options={[{ value: "allHours", label: "All hours" }, { value: "drawdownHours", label: "Worst 10%" }]} />
+                  <Toggle value={correlationWindow} onChange={setCorrelationWindow} options={[{ value: "allHours", label: "All hours" }, { value: "drawdownHours", label: "Drawdown hours" }]} />
                 </div>
               </div>
-              <ClusterHeatmap matrix={matrix} />
+              <ClusterHeatmap matrix={matrix} assets={data.assets} />
+              <div className="mt-2 flex justify-between font-mono text-[9px] text-muted"><span>−1 / inverse</span><span>0</span><span>+1 / correlated</span></div>
               <div className="mt-5 grid gap-4 border-t border-edge pt-4 sm:grid-cols-2">
                 <div>
                   <div className={`${mono} mb-2 text-muted`}>Most correlated pairs</div>
@@ -335,18 +374,20 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
           </section>
 
           <section className="min-w-0 border border-edge bg-panel">
-            <PanelHeading index="03" detail="Descriptive shock analysis" title="Shock breakdown" />
+            <PanelHeading index="04" detail="Descriptive shock analysis" title="Shock breakdown" />
             <div className="border-b border-edge px-5 py-4 sm:px-6">
               <div className={`${mono} text-muted`}>Selected UTC hour</div>
-              <div className="mt-1 text-sm text-slate-100">{selectedShock ? formatHour(selectedShock.timestamp) : "No event selected"}</div>
+              <div className="mt-1 flex items-center justify-between gap-3 text-sm text-slate-100"><span>{selectedShock ? formatHour(selectedShock.timestamp) : "No event selected"}</span>{selectedShock && <MagnitudeBadge shock={selectedShock} observations={observations} />}</div>
             </div>
             <ShockBreakdown shock={selectedShock} />
           </section>
         </div>
 
+        {selectedShock && <Bulletin shock={selectedShock} observations={observations} source={data.source} refreshedAt={data.refreshedAt} />}
+
         <section className="mt-5 border border-edge bg-panel">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-edge px-5 py-5 sm:px-6">
-            <div><div className={`${mono} mb-2 text-muted`}><span className="mr-2 text-acid">04</span> / Beta and model fit</div><h2 className="text-[17px] font-medium tracking-tight text-slate-100">Asset exposure</h2></div>
+            <div><div className={`${mono} mb-2 text-muted`}><span className="mr-2 text-acid">05</span> / Beta and model fit</div><h2 className="text-[17px] font-medium tracking-tight text-slate-100">Asset exposure</h2></div>
             <div className={`${mono} flex items-center gap-2 text-muted`}><Waves size={15} className="text-acid" /> {data.assets.length} liquid pools <span className="text-[#52615b]">/</span> &gt;$20k</div>
           </div>
           <div className="grid sm:grid-cols-2 xl:grid-cols-4">
@@ -366,11 +407,10 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-[11px] text-[#72817a]">
           <div className="flex items-center gap-2"><Activity size={14} className="text-acid" /> Descriptive post-mortem · no predictive lead-lag claims.</div>
-          <div className="flex items-center gap-1.5">Data powered by CoinGecko API <ExternalLink size={11} /></div>
         </div>
       </main>
       <footer className="border-t border-edge px-5 py-5 sm:px-9 lg:px-14">
-        <div className="mx-auto flex max-w-[1400px] flex-wrap justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.12em] text-[#596963]"><span>Aftershock / Solana market intelligence</span><span>Observe the impact. Understand the aftermath.</span></div>
+        <div className="mx-auto flex max-w-[1400px] flex-wrap justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.12em] text-[#81908a]"><span>Aftershock / Solana market intelligence</span><span className="flex items-center gap-1.5">Data powered by CoinGecko API <ExternalLink size={11} /></span></div>
       </footer>
     </div>
   );
