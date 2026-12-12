@@ -65,8 +65,11 @@ export interface ContagionAnalysis {
   shocks: ShockWave[];
 }
 
+export const MIN_REGRESSION_HOURS = 48;
+export const MIN_CORRELATION_HOURS = 10;
+
 export function pearsonCorrelation(first: number[], second: number[]): number | null {
-  if (first.length !== second.length || first.length < 2) return null;
+  if (first.length !== second.length || first.length < MIN_CORRELATION_HOURS) return null;
   const firstMean = first.reduce((sum, value) => sum + value, 0) / first.length;
   const secondMean = second.reduce((sum, value) => sum + value, 0) / second.length;
   let covariance = 0;
@@ -84,8 +87,8 @@ export function pearsonCorrelation(first: number[], second: number[]): number | 
 }
 
 export function fitOlsBeta(assetReturns: number[], solReturns: number[]): { beta: number; rSquared: number } {
-  if (assetReturns.length !== solReturns.length || assetReturns.length < 2) {
-    throw new Error("OLS requires at least two aligned asset and SOL returns");
+  if (assetReturns.length !== solReturns.length || assetReturns.length < MIN_REGRESSION_HOURS) {
+    throw new Error(`OLS requires at least ${MIN_REGRESSION_HOURS} aligned hourly returns`);
   }
   const solMean = solReturns.reduce((sum, value) => sum + value, 0) / solReturns.length;
   const assetMean = assetReturns.reduce((sum, value) => sum + value, 0) / assetReturns.length;
@@ -190,7 +193,7 @@ export function analyzeContagion(
   for (const { token, candles } of tokenCandles) {
     const tokenReturns = logReturns(candles);
     const sharedHours = [...tokenReturns.keys()].filter((hour) => solReturns.has(hour)).sort((a, b) => a - b);
-    if (sharedHours.length < 2) continue;
+    if (sharedHours.length < MIN_REGRESSION_HOURS) continue;
     const rawValues = sharedHours.map((hour) => tokenReturns.get(hour)!);
     const solValues = sharedHours.map((hour) => solReturns.get(hour)!);
     const regression = fitOlsBeta(rawValues, solValues);

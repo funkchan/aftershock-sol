@@ -12,11 +12,17 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set `COINGECKO_API_KEY` in `.env.local` for live data. The server calls CoinGecko Pro first (`x-cg-pro-api-key`) and falls back to the Demo API/header when needed. The dashboard resolves the deepest eligible Solana pool for 22 curated tokens and a SOL/USDC pool, requires pool liquidity above $20,000, and requests up to 336 hourly USD closes. Results are aligned on UTC hours and cached in memory and `.cache/seismograph.json` for 30 minutes. `.env.local` and the market cache are git-ignored.
+Set `COINGECKO_API_KEY` in `.env.local` for live data. `COINGECKO_PLAN=demo` selects the Demo API and `COINGECKO_PLAN=pro` selects the Pro API; when omitted or invalid it defaults to Demo and does not probe the other host. The server resolves the deepest eligible Solana pool for 22 curated tokens and a SOL/USDC pool, requires pool liquidity above $20,000, and requests up to 336 hourly USD closes. Results are aligned on UTC hours; mint-to-pool lookups are cached for 24 hours and the live seismograph for 30 minutes. Caches use `.cache/` when writable and fall back to the operating system temporary directory. `.env.local` and the cache are git-ignored.
 
-If the key is missing or live requests fail, Aftershock serves a clearly marked, deterministic **DEMO SNAPSHOT** instead. It is not market data. The Alchemy key is reserved for future Solana RPC integrations.
+If the key is missing or a live refresh fails before any good live dataset exists, Aftershock serves a clearly marked, deterministic **DEMO SNAPSHOT** for up to two minutes. If a previous live dataset exists, it is retained and marked stale while live refresh retries.
 
-All API keys and CoinGecko calls remain server-side in Route Handlers and server modules; no credentials are sent to the browser. The UI shows the exact refresh time in UTC and local time when available, SOL beta/R², raw and SOL-adjusted return modes, same-hour residual correlation clusters, drawdown-hour clusters, and selected-hour shock details.
+All API keys and CoinGecko calls remain server-side in Route Handlers and server modules; no credentials are sent to the browser. HTTP 429 responses are retried with `Retry-After` or exponential backoff; refreshes have a 28-second deadline and the Demo plan is limited to two concurrent requests. Current in-progress hourly candles are excluded. OLS beta requires at least 48 aligned hourly returns per token and Pearson correlations require at least 10 shared hours.
+
+The UI shows the exact refresh time in UTC and local time when available, SOL beta/R², raw and SOL-adjusted return modes, same-hour residual correlation clusters, drawdown-hour clusters, and selected-hour shock details.
+
+## Attribution
+
+Market pool and price data are provided by [CoinGecko API](https://www.coingecko.com/en/api). Aftershock is an independent analysis interface and is not affiliated with or endorsed by CoinGecko.
 
 ## Observatory methodology
 

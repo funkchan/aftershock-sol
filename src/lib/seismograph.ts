@@ -1,6 +1,4 @@
 import "server-only";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import path from "node:path";
 import {
   analyzeContagion,
   getShockWaveAt,
@@ -9,11 +7,12 @@ import {
   type TokenDefinition,
 } from "@/lib/contagion";
 import {
-  CoinGeckoApiError,
+  getCoinGeckoConcurrency,
   getHourlyPoolCloses,
   getSolanaTokenPools,
   type OnchainPool,
 } from "@/lib/coingecko";
+import { readServerCache, writeServerCache } from "@/lib/server-cache";
 
 export const CACHE_TTL_MS = 30 * 60 * 1000;
 const MIN_POOL_LIQUIDITY_USD = 20_000;
@@ -62,14 +61,18 @@ export interface SeismographDataset extends ContagionAnalysis {
 
 export interface SeismographResponse extends SeismographDataset {
   selectedShock: ReturnType<typeof getShockWaveAt>;
+  stale: boolean;
 }
 
 interface CachedDataset {
   expiresAt: number;
   dataset: SeismographDataset;
+  stale?: boolean;
 }
 
+export const STALE_RETRY_MS = 2 * 60 * 1000;
 let memoryCache: CachedDataset | null = null;
+let lastGood: SeismographDataset | null = null;
 let refreshInFlight: Promise<SeismographDataset> | null = null;
 
 function isPool(pool: OnchainPool | undefined): pool is OnchainPool {
@@ -111,22 +114,23 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-function shouldSkipUnavailableToken(error: unknown): boolean {
-  return error instanceof CoinGeckoApiError && [400, 404].includes(error.status);
+function rethrowIfAborted(signal: AbortSignal, error: unknown): void {
+  if (signal.aborted) throw signal.reason ?? error;
 }
 
-async function fetchLiveDataset(): Promise<SeismographDataset> {
-  const solPools = await getSolanaTokenPools(SOL_MINT);
+async function fetchLiveDataset(signal: AbortSignal): Promise<SeismographDataset> {
+  const solPools = await getSolanaTokenPools(SOL_MINT, signal);
   const solPool = deepestPool(solPools.filter(isSolUsdcPool));
   if (!solPool) throw new Error("No SOL/USDC pool above the $20,000 liquidity threshold");
 
-  const resolvedPools = await mapWithConcurrency(curatedTokens, 5, async (token) => {
-    const candidates = await mapWithConcurrency(token.mintCandidates, 2, async (mint) => {
+  const resolvedPools = await mapWithConcurrency(curatedTokens, getCoinGeckoConcurrency(), async (token) => {
+    const candidates = await mapWithConcurrency(token.mintCandidates, getCoinGeckoConcurrency(), async (mint) => {
       try {
-        return { mint, pool: deepestPool(await getSolanaTokenPools(mint)) };
+        return { mint, pool: deepestPool(await getSolanaTokenPools(mint, signal)) };
       } catch (error) {
-        if (shouldSkipUnavailableToken(error)) return { mint, pool: null };
-        throw error;
+        rethrowIfAborted(signal, error);
+        console.warn(`Skipping unavailable CoinGecko pool for ${token.symbol}:`, error instanceof Error ? error.message : "unknown error");
+        return { mint, pool: null };
       }
     });
     const best = candidates
@@ -136,9 +140,9 @@ async function fetchLiveDataset(): Promise<SeismographDataset> {
   });
 
   const selected = resolvedPools.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  const downloaded = await mapWithConcurrency(selected, 5, async ({ token, mint, pool }) => {
+  const downloaded = await mapWithConcurrency(selected, getCoinGeckoConcurrency(), async ({ token, mint, pool }) => {
     try {
-      const candles = await getHourlyPoolCloses(pool.attributes.address, mint);
+      const candles = await getHourlyPoolCloses(pool.attributes.address, mint, signal);
       if (candles.length < 3) return null;
       return {
         token: {
@@ -152,14 +156,15 @@ async function fetchLiveDataset(): Promise<SeismographDataset> {
         candles,
       };
     } catch (error) {
-      if (shouldSkipUnavailableToken(error)) return null;
-      throw error;
+      rethrowIfAborted(signal, error);
+      console.warn(`Skipping unavailable CoinGecko history for ${token.symbol}:`, error instanceof Error ? error.message : "unknown error");
+      return null;
     }
   });
   const assets = downloaded.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   if (assets.length < 5) throw new Error(`Only ${assets.length} curated assets have usable OHLCV history`);
 
-  const solCandles = await getHourlyPoolCloses(solPool.attributes.address, SOL_MINT);
+  const solCandles = await getHourlyPoolCloses(solPool.attributes.address, SOL_MINT, signal);
   const analysis = analyzeContagion(solCandles, assets);
   if (analysis.assets.length < 5 || analysis.observations.length < 48) {
     throw new Error("CoinGecko returned insufficient aligned hourly history");
@@ -220,33 +225,22 @@ function createDemoDataset(): SeismographDataset {
   };
 }
 
-const cachePath = path.join(process.cwd(), ".cache", "seismograph.json");
-
 async function readDiskCache(): Promise<CachedDataset | null> {
-  try {
-    const serialized = await readFile(cachePath, "utf8");
-    const cached = JSON.parse(serialized) as CachedDataset;
-    return cached.expiresAt > Date.now() ? cached : null;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
-    console.warn("Unable to read Aftershock disk cache:", error instanceof Error ? error.message : "unknown error");
-    return null;
-  }
+  const cached = await readServerCache<CachedDataset>("seismograph.json");
+  return cached?.dataset?.source === "live" && Number.isFinite(cached.expiresAt) ? cached : null;
 }
 
 async function writeDiskCache(dataset: SeismographDataset): Promise<void> {
-  const directory = path.dirname(cachePath);
-  const temporaryPath = `${cachePath}.${process.pid}.tmp`;
-  await mkdir(directory, { recursive: true });
-  await writeFile(temporaryPath, JSON.stringify({ expiresAt: Date.now() + CACHE_TTL_MS, dataset }), { mode: 0o600 });
-  await rename(temporaryPath, cachePath);
+  await writeServerCache("seismograph.json", { expiresAt: Date.now() + CACHE_TTL_MS, dataset });
 }
 
 async function refreshDataset(): Promise<SeismographDataset> {
+  const signal = AbortSignal.timeout(28_000);
   try {
-    const dataset = await fetchLiveDataset();
+    const dataset = await fetchLiveDataset(signal);
     const cached = { expiresAt: Date.now() + CACHE_TTL_MS, dataset };
     memoryCache = cached;
+    lastGood = dataset;
     try {
       await writeDiskCache(dataset);
     } catch (error) {
@@ -254,24 +248,57 @@ async function refreshDataset(): Promise<SeismographDataset> {
     }
     return dataset;
   } catch (error) {
-    console.error("CoinGecko live refresh failed; serving DEMO SNAPSHOT:", error instanceof Error ? error.message : "unknown error");
+    console.error("CoinGecko live refresh failed:", error instanceof Error ? error.message : "unknown error");
+    if (lastGood) {
+      memoryCache = { expiresAt: Date.now() + STALE_RETRY_MS, dataset: lastGood, stale: true };
+      return lastGood;
+    }
     const dataset = createDemoDataset();
-    memoryCache = { expiresAt: Date.now() + CACHE_TTL_MS, dataset };
+    memoryCache = { expiresAt: Date.now() + STALE_RETRY_MS, dataset };
     return dataset;
   }
 }
 
-export async function getSeismographDataset(selectedTimestamp?: number): Promise<SeismographResponse> {
-  if (!memoryCache || memoryCache.expiresAt <= Date.now()) {
+function startRefresh(): Promise<SeismographDataset> {
+  refreshInFlight ??= refreshDataset().finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
+}
+
+function scheduleRefresh(scheduleAfter?: (task: () => Promise<unknown>) => void): void {
+  const task = () => startRefresh();
+  if (scheduleAfter) scheduleAfter(task);
+  else void task();
+}
+
+function response(dataset: SeismographDataset, timestamp: number | undefined, stale: boolean): SeismographResponse {
+  const selectedTimestamp = timestamp ?? dataset.shocks[0]?.timestamp ?? dataset.windowEnd;
+  return { ...dataset, selectedShock: getShockWaveAt(dataset, selectedTimestamp), stale };
+}
+
+export async function getSeismographDataset(
+  selectedTimestamp?: number,
+  scheduleAfter?: (task: () => Promise<unknown>) => void,
+): Promise<SeismographResponse> {
+  if (!memoryCache) {
     const diskCache = await readDiskCache();
-    if (diskCache) memoryCache = diskCache;
+    if (diskCache) {
+      memoryCache = diskCache;
+      lastGood = diskCache.dataset;
+    }
   }
-  if (!memoryCache || memoryCache.expiresAt <= Date.now()) {
-    refreshInFlight ??= refreshDataset().finally(() => { refreshInFlight = null; });
-    const dataset = await refreshInFlight;
-    if (!memoryCache) memoryCache = { expiresAt: Date.now() + CACHE_TTL_MS, dataset };
+  const now = Date.now();
+  if (memoryCache && memoryCache.expiresAt > now) {
+    if (memoryCache.stale) {
+      scheduleRefresh(scheduleAfter);
+      return response(memoryCache.dataset, selectedTimestamp, true);
+    }
+    return response(memoryCache.dataset, selectedTimestamp, false);
   }
-  const dataset = memoryCache.dataset;
-  const timestamp = selectedTimestamp ?? dataset.shocks[0]?.timestamp ?? dataset.windowEnd;
-  return { ...dataset, selectedShock: getShockWaveAt(dataset, timestamp) };
+  if (memoryCache?.dataset.source === "live") lastGood = memoryCache.dataset;
+  if (lastGood) {
+    scheduleRefresh(scheduleAfter);
+    return response(lastGood, selectedTimestamp, true);
+  }
+  const dataset = await startRefresh();
+  return response(dataset, selectedTimestamp, Boolean(memoryCache?.stale));
 }

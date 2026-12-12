@@ -5,6 +5,6 @@ export function GET() {
   return NextResponse.json({
     status: "ok",
     service: "aftershock",
-    liveDataConfigured: isCoinGeckoConfigured(),
+    ...(process.env.NODE_ENV === "production" ? {} : { liveDataConfigured: isCoinGeckoConfigured() }),
   } as const);
 }

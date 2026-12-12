@@ -158,7 +158,24 @@ export function Bulletin({ shock, observations, source, refreshedAt }: {
     aftershockResidualLosses: shock.aftershockWave.assets.map(({ symbol, adjustedReturn }) => ({ symbol, adjustedReturn })),
     methodology: "Hourly log returns; residual = token return − OLS beta × SOL return. M = 1 + 8 × (0.40 × min(max(−SOL, 0)/0.10, 1) + 0.35 × primary breadth + 0.25 × next-hour breadth). Breadth is the share of observed tokens with residual < −0.02. Descriptive, not predictive.",
   };
-  const markdown = `# ${bulletin.title}\n\n${bulletin.source}\n\n- Event: ${hour(shock.timestamp)}\n- Shock magnitude: ${magnitude ? `M ${magnitude.value.toFixed(1)} ${tier}` : "unavailable"}\n- SOL at T: ${pct(shock.solMove)}\n- Primary residual losses >2%: ${magnitude ? `${magnitude.primaryCount}/${magnitude.primaryTotal}` : "unavailable"}\n- Worst at T: ${losses.map((asset) => `${asset.symbol} ${pct(asset.adjustedReturn)}`).join(", ") || "none observed"}\n- SOL at T+1h: ${pct(shock.aftershockWave.solMove)}\n- Delayed residual losses >2%: ${magnitude ? `${magnitude.delayedCount}/${magnitude.delayedTotal}` : "unavailable"}\n- Refreshed: ${hour(Date.parse(refreshedAt))}\n\n${bulletin.methodology}\n\nData powered by CoinGecko API.`;
+  const markdown = [
+    `# ${bulletin.title}`,
+    "",
+    bulletin.source,
+    "",
+    `- Event: ${hour(shock.timestamp)}`,
+    `- Shock magnitude: ${magnitude ? `M ${magnitude.value.toFixed(1)} ${tier}` : "unavailable"}`,
+    `- SOL at T: ${pct(shock.solMove)}`,
+    `- Primary residual losses >2%: ${magnitude ? `${magnitude.primaryCount}/${magnitude.primaryTotal}` : "unavailable"}`,
+    `- Worst at T: ${losses.map((asset) => `${asset.symbol} ${pct(asset.adjustedReturn)}`).join(", ") || "none observed"}`,
+    `- SOL at T+1h: ${pct(shock.aftershockWave.solMove)}`,
+    `- Delayed residual losses >2%: ${magnitude ? `${magnitude.delayedCount}/${magnitude.delayedTotal}` : "unavailable"}`,
+    `- Refreshed: ${hour(Date.parse(refreshedAt))}`,
+    "",
+    bulletin.methodology,
+    "",
+    "[Data powered by CoinGecko API](https://www.coingecko.com/en/api).",
+  ].join("\n");
   async function copy() {
     try { await navigator.clipboard.writeText(markdown); setStatus("Markdown copied."); }
     catch { setStatus("Clipboard unavailable. Use JSON export or print."); }
@@ -188,7 +205,7 @@ export function Bulletin({ shock, observations, source, refreshedAt }: {
       <div><h3 className="font-mono text-xs uppercase text-muted">Most affected / T residual</h3><p className="mt-2 text-sm">{losses.length ? losses.map((asset) => `${asset.symbol} ${pct(asset.adjustedReturn)}`).join(" · ") : "No qualifying losses observed"}</p></div>
       <div><h3 className="font-mono text-xs uppercase text-muted">SOL / event window ±6h</h3><Sparkline shock={shock} observations={observations} /></div>
     </div>
-    <p className="bulletin-foot text-xs leading-5 text-muted">Hourly log returns · breadth: observed tokens &gt;2% below SOL beta · descriptive, not predictive.<br /><strong>Data powered by CoinGecko API</strong></p>
+    <p className="bulletin-foot text-xs leading-5 text-muted">Hourly log returns · breadth: observed tokens &gt;2% below SOL beta · descriptive, not predictive.<br /><a className="font-semibold underline underline-offset-4" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data powered by CoinGecko API</a></p>
     <div className="no-print mt-4 flex flex-wrap gap-2">
       <button type="button" onClick={() => void copy()} className="control-button">Copy shock bulletin</button>
       <button type="button" onClick={download} className="control-button">Export JSON</button>

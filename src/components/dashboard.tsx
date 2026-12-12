@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, ChevronDown, CircleHelp, Crosshair, ExternalLink, Waves,
 } from "lucide-react";
@@ -190,8 +190,13 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
   const [returnMode, setReturnMode] = useState<ReturnMode>("residual");
   const [correlationWindow, setCorrelationWindow] = useState<CorrelationWindow>("allHours");
   const [scrubHour, setScrubHour] = useState(initialData.selectedShock?.timestamp ?? initialData.windowEnd);
+  const [localRefresh, setLocalRefresh] = useState<string | null>(null);
   const requestId = useRef(0);
   const mapRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    setLocalRefresh(formatRefresh(Date.parse(data.refreshedAt), true));
+  }, [data.refreshedAt]);
 
   async function selectHour(timestamp: number, scrollToMap = false) {
     const id = ++requestId.current;
@@ -265,8 +270,8 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
           <div className={`flex max-w-full items-center gap-3 border px-3 py-2.5 ${sourceIsLive ? "border-edge bg-panel" : "border-amber bg-[#30251a]"}`}>
             <span className={`h-2 w-2 shrink-0 rounded-full ${sourceIsLive ? "bg-instrument" : "bg-amber"}`} />
             <div>
-              <div className={`font-mono text-xs font-bold tracking-wider ${sourceIsLive ? "text-instrument" : "text-amber"}`}>{sourceIsLive ? "LIVE OBSERVATORY · COINGECKO" : "DEMO OBSERVATORY · NOT MARKET DATA"}</div>
-              <div className="mt-1 font-mono text-xs text-muted">Refreshed {formatRefresh(Date.parse(data.refreshedAt))} · {formatRefresh(Date.parse(data.refreshedAt), true)} local</div>
+              <div className={`font-mono text-xs font-bold tracking-wider ${data.stale ? "text-amber" : sourceIsLive ? "text-instrument" : "text-amber"}`}>{data.stale ? "STALE LIVE OBSERVATORY · LAST GOOD DATA" : sourceIsLive ? "LIVE OBSERVATORY · COINGECKO" : "DEMO OBSERVATORY · NOT MARKET DATA"}</div>
+              <div className="mt-1 font-mono text-xs text-muted">Refreshed {formatRefresh(Date.parse(data.refreshedAt))}{localRefresh ? ` · ${localRefresh} local` : ""}</div>
             </div>
           </div>
         </div>
@@ -444,7 +449,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
         </div>
       </main>
       <footer className="border-t border-edge px-5 py-5 sm:px-9 lg:px-14">
-        <div className="mx-auto flex max-w-[1400px] flex-wrap justify-between gap-2 font-mono text-xs uppercase tracking-[0.12em] text-[#b0bfc1]"><span>Aftershock / Solana market intelligence</span><span className="flex items-center gap-1.5">Data powered by CoinGecko API <ExternalLink size={11} /></span></div>
+        <div className="mx-auto flex max-w-[1400px] flex-wrap justify-between gap-2 font-mono text-xs uppercase tracking-[0.12em] text-[#b0bfc1]"><span>Aftershock / Solana market intelligence</span><a className="flex items-center gap-1.5 underline underline-offset-4" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data powered by CoinGecko API <ExternalLink size={14} /></a></div>
       </footer>
     </div>
   );

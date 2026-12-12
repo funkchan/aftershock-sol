@@ -53,7 +53,7 @@ export async function exportBulletinImage(shock: ShockWave, observations: Return
   });
   ctx.stroke();
   text("HOURLY LOG RETURNS / RESIDUAL < −2% / DESCRIPTIVE, NOT PREDICTIVE", 80, 810, 19, "#b0bfc1");
-  text("Data powered by CoinGecko API", 80, 842, 21, "#e8eeee");
+  text("Data powered by CoinGecko API  /  coingecko.com/en/api", 80, 842, 21, "#e8eeee");
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) throw new Error("Could not render the PNG bulletin.");
   const url = URL.createObjectURL(blob);

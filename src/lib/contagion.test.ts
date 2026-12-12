@@ -23,12 +23,13 @@ function candlesFromReturns(returns: number[], start: number): PriceCandle[] {
 }
 
 test("OLS beta and R-squared use aligned hourly returns", () => {
-  const sol = [-0.08, 0.04, -0.02, 0.06, 0.01];
+  const sol = Array.from({ length: 48 }, (_, index) => Math.sin(index * 0.7) * 0.08);
   const asset = sol.map((value) => 1.75 * value);
   const fit = fitOlsBeta(asset, sol);
 
   assert.ok(Math.abs(fit.beta - 1.75) < 1e-12);
   assert.ok(Math.abs(fit.rSquared - 1) < 1e-12);
+  assert.throws(() => fitOlsBeta(sol.slice(0, 47), sol.slice(0, 47)), /48 aligned hourly returns/);
 });
 
 test("SOL-adjusted residual subtracts the fitted SOL move", () => {
@@ -36,26 +37,40 @@ test("SOL-adjusted residual subtracts the fitted SOL move", () => {
 });
 
 test("Pearson correlation handles positive, negative, and constant series", () => {
-  assert.equal(pearsonCorrelation([1, 2, 3], [2, 4, 6]), 1);
-  assert.equal(pearsonCorrelation([1, 2, 3], [6, 4, 2]), -1);
-  assert.equal(pearsonCorrelation([1, 1, 1], [2, 3, 4]), null);
+  const first = Array.from({ length: 10 }, (_, index) => index);
+  assert.equal(pearsonCorrelation(first, first.map((value) => value * 2)), 1);
+  assert.equal(pearsonCorrelation(first, first.map((value) => -value)), -1);
+  assert.equal(pearsonCorrelation(first, first.map(() => 1)), null);
+  assert.equal(pearsonCorrelation(first.slice(0, 9), first.slice(0, 9)), null);
+});
+
+test("OLS excludes tokens below 48 aligned hourly returns", () => {
+  const start = Date.UTC(2026, 0, 1);
+  const returns = Array.from({ length: 48 }, (_, index) => Math.sin(index * 0.7) * 0.01);
+  const sol = candlesFromReturns(returns, start);
+  const short = candlesFromReturns(returns.slice(0, 47), start);
+  const complete = candlesFromReturns(returns, start);
+  assert.equal(analyzeContagion(sol, [
+    { token: { symbol: "SHORT", name: "Short", sector: "AI" }, candles: short },
+    { token: { symbol: "READY", name: "Ready", sector: "AI" }, candles: complete },
+  ]).assets.map((asset) => asset.symbol).join(","), "READY");
 });
 
 test("shock detector compares first-hour residual damage with the following hour", () => {
   const start = Date.UTC(2026, 0, 1);
-  const solReturns = Array.from({ length: 32 }, (_, index) => Math.sin(index * 0.7) * 0.004);
-  solReturns[12] = -0.08;
-  solReturns[13] = 0.03;
+  const solReturns = Array.from({ length: 64 }, (_, index) => Math.sin(index * 0.7) * 0.004);
+  solReturns[32] = -0.08;
+  solReturns[33] = 0.03;
 
   const tokenReturns = solReturns.map((value, index) => value * 0.9 + Math.cos(index * 0.9) * 0.002);
-  tokenReturns[12] -= 0.05;
-  tokenReturns[13] -= 0.04;
+  tokenReturns[32] -= 0.05;
+  tokenReturns[33] -= 0.04;
   const analysis = analyzeContagion(candlesFromReturns(solReturns, start), [{
     token: { symbol: "TEST", name: "Test token", sector: "DeFi" },
     candles: candlesFromReturns(tokenReturns, start),
   }]);
 
-  const timestamp = start + 13 * hour;
+  const timestamp = start + 33 * hour;
   const shock = analysis.shocks.find((item) => item.timestamp === timestamp);
   assert.ok(shock);
   assert.ok(shock.firstBlast.some((asset) => asset.worseThanBeta));
@@ -72,16 +87,16 @@ test("shock detector compares first-hour residual damage with the following hour
 
 test("magnitude uses each hour's observed breadth and caps SOL severity", () => {
   const start = Date.UTC(2026, 0, 1);
-  const sol = [-0.2, 0.01, 0.02, -0.01];
+  const sol = Array.from({ length: 52 }, (_, index) => index === 1 ? -0.2 : Math.sin(index * 0.7) * 0.02);
   const analysis = analyzeContagion(candlesFromReturns(sol, start), [
-    { token: { symbol: "A", name: "A", sector: "AI" }, candles: candlesFromReturns([-0.3, -0.1, 0.01, 0.01], start) },
-    { token: { symbol: "B", name: "B", sector: "Meme" }, candles: candlesFromReturns([-0.1, 0.1, 0.01, 0.01], start) },
+    { token: { symbol: "A", name: "A", sector: "AI" }, candles: candlesFromReturns(sol.map((value, index) => index === 1 ? -0.3 : value * 0.9), start) },
+    { token: { symbol: "B", name: "B", sector: "Meme" }, candles: candlesFromReturns(sol.map((value, index) => index === 1 ? -0.1 : value * 1.1 + Math.cos(index) * 0.001), start) },
   ]);
-  const shock = analysis.shocks.find((item) => item.timestamp === start + hour);
+  const shock = analysis.shocks.find((item) => item.timestamp === start + 2 * hour);
   assert.ok(shock);
-  const observations = analysis.observations.map((item) => item.timestamp === start + 2 * hour
+  const observations = analysis.observations.map((item) => item.timestamp === start + 3 * hour
     ? { ...item, residual: { A: -0.03 } }
-    : item.timestamp === start + hour ? { ...item, residual: { A: -0.03, B: -0.02 } } : item);
+    : item.timestamp === start + 2 * hour ? { ...item, residual: { A: -0.03, B: -0.02 } } : item);
   const magnitude = shockMagnitude(shock, observations);
   assert.ok(magnitude);
   assert.equal(magnitude.severity, 1);
