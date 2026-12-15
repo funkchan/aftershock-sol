@@ -71,7 +71,9 @@ async function isPlanMismatch(response: Response): Promise<boolean> {
   if (response.status !== 400) return false;
   try {
     const body: unknown = await response.json();
-    if (typeof body !== "object" || body === null || !("status" in body)) return false;
+    if (typeof body !== "object" || body === null) return false;
+    if ("error_code" in body && body.error_code === 10010) return true;
+    if (!("status" in body)) return false;
     const status: unknown = body.status;
     return typeof status === "object" && status !== null && "error_code" in status && status.error_code === 10010;
   } catch (error) {

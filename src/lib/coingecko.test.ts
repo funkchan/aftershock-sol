@@ -21,7 +21,7 @@ test("a Demo plan retries a 10010 mismatch on Pro and remembers the working tier
   t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     calls.push({ url: String(input), headers: new Headers(init?.headers) });
     if (calls.length === 1) {
-      return Response.json({ status: { error_code: 10010, error_message: "Pro key, use pro-api" } }, { status: 400 });
+      return Response.json({ timestamp: "2026-12-15T00:00:00Z", error_code: 10010, status: { error_message: "Pro key, use pro-api" } }, { status: 400 });
     }
     return Response.json({ data: { attributes: { ohlcv_list: [] } } });
   });
@@ -37,6 +37,21 @@ test("a Demo plan retries a 10010 mismatch on Pro and remembers the working tier
     assert.equal(call.headers.get("x-cg-pro-api-key"), "test-pro-key");
   }
   assert.equal(getCoinGeckoConcurrency(), 5);
+});
+
+test("a nested 10010 mismatch also retries on the other tier", async (t) => {
+  setPlan(t, "test-nested-key", "auto");
+  const urls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0]) => {
+    urls.push(String(input));
+    if (urls.length === 1) return Response.json({ status: { error_code: 10010 } }, { status: 400 });
+    return Response.json({ data: { attributes: { ohlcv_list: [] } } });
+  });
+
+  await getHourlyPoolCloses("pool", "mint");
+  assert.equal(urls.length, 2);
+  assert.match(urls[0], /^https:\/\/api\.coingecko\.com\//);
+  assert.match(urls[1], /^https:\/\/pro-api\.coingecko\.com\//);
 });
 
 test("a Pro plan retries a 401 on Demo and honors 429 backoff", async (t) => {
