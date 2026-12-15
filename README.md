@@ -2,6 +2,35 @@
 
 Aftershock is a Solana market contagion tool for post-mortem analysis of market shocks, SOL-adjusted correlation clusters, and next-hour aftershock behavior. It compares the **First Blast (T)** with the **Aftershock Wave (T+1h)** descriptively; it does not make hour-by-hour lead-lag or predictive claims.
 
+## Live demo
+
+https://aftershock.selfhosters.me
+
+## How CoinGecko API is used
+
+- `GET /api/v3/onchain/networks/solana/tokens/{token_address}/pools` finds eligible pools and their liquidity for each token.
+- `GET /api/v3/onchain/networks/solana/pools/{pool_address}/ohlcv/hour` supplies hourly USD closes used to calculate SOL beta and residuals, detect shocks, build correlation clusters, and produce the bulletin.
+
+The API key and requests stay server-side. Pool lookups are cached for 24 hours and the live seismograph for 30 minutes. HTTP 429 responses are retried using `Retry-After` or exponential backoff.
+
+## How Solana is used
+
+Aftershock analyzes Solana onchain pool data from CoinGecko Onchain (`solana` network) for 22 curated ecosystem tokens and the SOL/USDC pool.
+
+## Screenshots
+
+![Desktop overview](docs/screenshots/desktop.png)
+
+Desktop overview.
+
+![Full desktop dashboard](docs/screenshots/desktop-full.png)
+
+Full desktop dashboard.
+
+<img src="docs/screenshots/mobile.png" alt="Mobile dashboard" width="320">
+
+Mobile dashboard.
+
 ## Getting started
 
 Requires Node.js 20.9 or later.
@@ -12,13 +41,24 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set `COINGECKO_API_KEY` in `.env.local` for live data. `COINGECKO_PLAN=demo` selects the Demo API and `COINGECKO_PLAN=pro` selects the Pro API; when omitted or invalid it defaults to Demo and does not probe the other host. The server resolves the deepest eligible Solana pool for 22 curated tokens and a SOL/USDC pool, requires pool liquidity above $20,000, and requests up to 336 hourly USD closes. Results are aligned on UTC hours; mint-to-pool lookups are cached for 24 hours and the live seismograph for 30 minutes. Caches use `.cache/` when writable and fall back to the operating system temporary directory. `.env.local` and the cache are git-ignored.
+Set `COINGECKO_API_KEY` in `.env.local` for live data. `COINGECKO_PLAN=auto` (also the default when omitted or invalid) starts with the Demo API; `demo` or `pro` selects the initial tier explicitly. On a 401 or a 400 with error code 10010, the server retries on the other tier and remembers a successful tier for that key. The server resolves the deepest eligible Solana pool for 22 curated tokens and a SOL/USDC pool, requires pool liquidity above $20,000, and requests up to 336 hourly USD closes. Results are aligned on UTC hours; mint-to-pool lookups are cached for 24 hours and the live seismograph for 30 minutes. Caches use `.cache/` when writable and fall back to the operating system temporary directory. `.env.local` and the cache are git-ignored.
 
 If the key is missing or a live refresh fails before any good live dataset exists, Aftershock serves a clearly marked, deterministic **DEMO SNAPSHOT** for up to two minutes. If a previous live dataset exists, it is retained and marked stale while live refresh retries.
 
 All API keys and CoinGecko calls remain server-side in Route Handlers and server modules; no credentials are sent to the browser. HTTP 429 responses are retried with `Retry-After` or exponential backoff; refreshes have a 28-second deadline and the Demo plan is limited to two concurrent requests. Current in-progress hourly candles are excluded. OLS beta requires at least 48 aligned hourly returns per token and Pearson correlations require at least 10 shared hours.
 
 The UI shows the exact refresh time in UTC and local time when available, SOL beta/R², raw and SOL-adjusted return modes, same-hour residual correlation clusters, drawdown-hour clusters, and selected-hour shock details.
+
+For production, build the standalone server and copy its static assets:
+
+```bash
+npm run build
+mkdir -p .next/standalone/.next
+cp -R .next/static .next/standalone/.next/
+node .next/standalone/server.js
+```
+
+Set runtime environment variables before starting the server. If you add a `public/` directory, copy it into `.next/standalone/public/` as well.
 
 ## Docker
 
@@ -29,7 +69,7 @@ docker build -t aftershock .
 docker run -p 127.0.0.1:3000:3000 --init --restart unless-stopped --env-file .env.local aftershock
 ```
 
-Docker's `--env-file` does not strip quotes or process `export`; use plain `KEY=VALUE` lines. Set `COINGECKO_API_KEY` for live data and `COINGECKO_PLAN` to `demo` or `pro` as appropriate. The `/api/health` endpoint is used by the container health check. The container's cache is ephemeral unless backed by persistent storage.
+Docker's `--env-file` does not strip quotes or process `export`; use plain `KEY=VALUE` lines. Set `COINGECKO_API_KEY` for live data and optionally set `COINGECKO_PLAN` to `auto`, `demo`, or `pro`. The `/api/health` endpoint is used by the container health check. The container's cache is ephemeral unless backed by persistent storage.
 
 ## Attribution
 

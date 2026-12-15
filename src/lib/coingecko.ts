@@ -47,14 +47,37 @@ const poolRequests = new Map<string, Promise<OnchainPool[]>>();
 let poolCacheLoaded: Promise<void> | null = null;
 let poolCacheWrite: Promise<void> = Promise.resolve();
 
-function plan(): "demo" | "pro" {
+type ApiTier = "demo" | "pro";
+let workingTier: { key: string; configured: ApiTier; tier: ApiTier } | null = null;
+
+function configuredPlan(): ApiTier {
   return process.env.COINGECKO_PLAN?.trim().toLowerCase() === "pro" ? "pro" : "demo";
 }
 
-function endpoint() {
-  return plan() === "pro"
+function plan(): ApiTier {
+  const key = process.env.COINGECKO_API_KEY?.trim();
+  const configured = configuredPlan();
+  return workingTier && workingTier.key === key && workingTier.configured === configured ? workingTier.tier : configured;
+}
+
+function endpoint(tier: ApiTier) {
+  return tier === "pro"
     ? { base: "https://pro-api.coingecko.com/api/v3", header: "x-cg-pro-api-key" }
     : { base: "https://api.coingecko.com/api/v3", header: "x-cg-demo-api-key" };
+}
+
+async function isPlanMismatch(response: Response): Promise<boolean> {
+  if (response.status === 401) return true;
+  if (response.status !== 400) return false;
+  try {
+    const body: unknown = await response.json();
+    if (typeof body !== "object" || body === null || !("status" in body)) return false;
+    const status: unknown = body.status;
+    return typeof status === "object" && status !== null && "error_code" in status && status.error_code === 10010;
+  } catch (error) {
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  }
 }
 
 export function getCoinGeckoConcurrency(): number {
@@ -96,8 +119,11 @@ async function request<T>(path: string, params = new URLSearchParams(), signal?:
   const key = process.env.COINGECKO_API_KEY?.trim();
   if (!key) throw new Error("COINGECKO_API_KEY is not configured");
 
-  const host = endpoint();
+  const configured = configuredPlan();
+  let tier = plan();
+  let triedAlternate = false;
   for (let attempt = 0; attempt <= MAX_429_RETRIES; attempt += 1) {
+    const host = endpoint(tier);
     const release = await acquireRequestSlot(signal);
     let response: Response;
     try {
@@ -109,7 +135,16 @@ async function request<T>(path: string, params = new URLSearchParams(), signal?:
     } finally {
       release();
     }
-    if (response.ok) return response.json() as Promise<T>;
+    if (response.ok) {
+      workingTier = { key, configured, tier };
+      return response.json() as Promise<T>;
+    }
+    if (!triedAlternate && await isPlanMismatch(response)) {
+      triedAlternate = true;
+      tier = tier === "demo" ? "pro" : "demo";
+      attempt -= 1;
+      continue;
+    }
     if (response.status !== 429 || attempt === MAX_429_RETRIES) {
       throw new CoinGeckoApiError(response.status, path);
     }
