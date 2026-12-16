@@ -94,12 +94,13 @@ export function ShakeMap({ shock, observations, assets, matrix }: {
         const dual = group.radius === 115 && (next?.residual[asset.symbol] ?? Infinity) < -0.02;
         return <g key={asset.symbol} role="button" tabIndex={0} aria-label={`${asset.symbol}, ${dual ? "direct and delayed impact" : group.label}`} aria-pressed={selectedSymbol === asset.symbol}
           onClick={() => setSelectedSymbol(asset.symbol)}
+          onFocus={() => setSelectedSymbol(asset.symbol)}
           onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedSymbol(asset.symbol); } }}
           className="map-node">
           {selectedSymbol === asset.symbol && <path d={`M${x - 33} ${y}h7 M${x + 26} ${y}h7 M${x} ${y - 33}v7 M${x} ${y + 26}v7`} stroke="#fff" strokeWidth="2" />}
           <circle cx={x} cy={y} r="23" fill="#11161a" stroke={group.color} strokeWidth="1.5" />
           {dual && <circle cx={x} cy={y} r="26" fill="none" stroke={severityRamp.MODERATE} strokeWidth="1.5" />}
-          <text x={x} y={y + 7} textAnchor="middle" fill="#f5f7f6" fontSize={asset.symbol.length >= 7 ? "16" : "22"} fontFamily="var(--font-mono)">{asset.symbol}</text>
+          <text className="map-node-label" x={x} y={y + 7} textAnchor="middle" fill="#f5f7f6" fontSize={asset.symbol.length >= 7 ? "16" : "22"} fontFamily="var(--font-mono)">{asset.symbol}</text>
         </g>;
       }))}
     </svg>

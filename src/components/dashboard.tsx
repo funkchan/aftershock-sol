@@ -59,6 +59,23 @@ function PanelHeading({ index, title, detail }: { index: string; title: string; 
   );
 }
 
+function MobileDisclosure({ summary, children }: { summary: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true);
+
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 481px)");
+    const syncOpen = () => setOpen(desktop.matches);
+    syncOpen();
+    desktop.addEventListener("change", syncOpen);
+    return () => desktop.removeEventListener("change", syncOpen);
+  }, []);
+
+  return <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="mobile-disclosure">
+    <summary className="mobile-disclosure-summary">{summary}</summary>
+    {children}
+  </details>;
+}
+
 function Metric({ label, value, note, accent }: { label: string; value: string; note: string; accent?: string }) {
   return (
     <div className="min-w-0 border-edge px-5 py-4 sm:px-6">
@@ -195,6 +212,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
   const requestId = useRef(0);
   const mapRef = useRef<HTMLElement>(null);
   const insetScrollRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     setLocalRefresh(formatRefresh(Date.parse(data.refreshedAt), true));
@@ -205,20 +223,24 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
     if (element) element.scrollLeft = Math.max(0, (element.scrollWidth - element.clientWidth) / 2);
   }, [data.selectedShock?.timestamp]);
 
+  useEffect(() => {
+    if (error) errorRef.current?.focus();
+  }, [error]);
+
   async function selectHour(timestamp: number, scrollToMap = false) {
     const id = ++requestId.current;
     setLoading(true);
     setError("");
     try {
       const response = await fetch(`/api/seismograph?hour=${timestamp}`);
-      if (!response.ok) throw new Error("Could not load the selected UTC hour.");
+      if (!response.ok) throw new Error("Request failed");
       const next: SeismographResponse = await response.json();
       if (id !== requestId.current) return;
       setData(next);
       if (next.selectedShock) setScrubHour(next.selectedShock.timestamp);
       if (scrollToMap && next.selectedShock) mapRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    } catch (caught) {
-      if (id === requestId.current) setError(caught instanceof Error ? caught.message : "Could not load the selected UTC hour.");
+    } catch {
+      if (id === requestId.current) setError("We couldn't load the selected UTC hour. Please try again or choose another hour.");
     } finally {
       if (id === requestId.current) setLoading(false);
     }
@@ -303,7 +325,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
           </div>
           <div className={`${mono} flex items-center gap-2 ${sourceIsLive ? "text-instrument" : "text-amber"}`}><span className="h-1.5 w-1.5 rounded-full bg-current" /> {sourceIsLive ? `${data.assets.length} assets · live` : "Illustrative fallback"}</div>
         </div>
-        {error && <p role="alert" className="mb-5 border border-red-900 bg-red-950/30 px-4 py-3 text-sm text-red-300">{error}</p>}
+        {error && <p ref={errorRef} tabIndex={-1} role="alert" className="mb-5 border border-red-900 bg-red-950/30 px-4 py-3 text-sm text-red-300">{error}</p>}
 
         <section className="mb-5 border border-edge bg-panel">
           <PanelHeading index="01" detail="Hourly UTC closes · 14 day window" title="Drum recorder / seismogram" />
@@ -351,7 +373,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
           {selectedShock && <div className="px-5 pt-5 sm:px-6">
             <h3 className="font-mono text-xs uppercase text-slate-200">Event-window seismogram / ±6 hours</h3>
             <p className="mt-1 text-xs text-muted">Hourly UTC · scroll chart horizontally on narrow screens</p>
-            <div ref={insetScrollRef} className="inset-scroll mt-3" tabIndex={0} aria-label="Event-window seismogram, centered on T. Scroll horizontally to inspect six hours before and after the event."><div className="h-[240px] min-w-[720px]">
+            <div ref={insetScrollRef} className="inset-scroll mt-3" tabIndex={0} role="region" aria-label="Event-window seismogram, centered on T. Scroll horizontally to inspect six hours before and after the event."><div className="h-[240px] min-w-[720px]">
               <ResponsiveContainer width="100%" height="100%"><ComposedChart data={insetData} margin={{ top: 24, right: 20, left: 0, bottom: 0 }}>
                 <CartesianGrid stroke="#344044" />
                 <XAxis dataKey="timestamp" type="number" domain={[selectedShock.timestamp - 6 * 3_600_000, selectedShock.timestamp + 6 * 3_600_000]} ticks={Array.from({ length: 13 }, (_, i) => selectedShock.timestamp + (i - 6) * 3_600_000)} tickFormatter={(value: number) => `${new Date(value).getUTCHours().toString().padStart(2, "0")}:00`} tick={{ fill: "#b0bfc1", fontSize: 11 }} />
@@ -388,7 +410,7 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
           </div>
         </section>
 
-        <div className="event-status" role="status" aria-live="polite">{loading ? "Loading selected event…" : selectedShock ? `Selected event · ${formatHour(selectedShock.timestamp)} UTC · SOL ${percent(selectedShock.solMove)}` : "No event selected"}</div>
+        <div id="selected-event" tabIndex={-1} className="event-status" role="status" aria-live="polite">{loading ? "Loading selected event…" : selectedShock ? `Selected event · ${formatHour(selectedShock.timestamp)} UTC · SOL ${percent(selectedShock.solMove)}` : "No event selected"}</div>
         {selectedShock && <section ref={mapRef} className="mb-5 scroll-mt-20 border border-edge bg-panel">
           <PanelHeading index="02" detail="Selected event / interactive impact field" title="Blast-radius ShakeMap" />
           <ShakeMap shock={selectedShock} observations={observations} assets={data.assets} matrix={data.residualCorrelations.allHours} />
@@ -397,39 +419,43 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(390px,1fr)]">
           <section className="min-w-0 border border-edge bg-panel">
             <PanelHeading index="03" detail="Same-hour correlations by sector" title="Faultline correlation matrix" />
-            <div className="px-5 pb-5 pt-5 sm:px-6">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm text-[#d9e0d9]">Pairwise Pearson correlations</div>
-                  <div className="mt-1 text-xs text-muted">Grouped by DeFi / Meme / AI · descriptive, not predictive</div>
+            <MobileDisclosure summary="Show correlation matrix and network summary">
+              <div className="px-5 pb-5 pt-5 sm:px-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm text-[#d9e0d9]">Pairwise Pearson correlations</div>
+                    <div className="mt-1 text-xs text-muted">Grouped by DeFi / Meme / AI · descriptive, not predictive</div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Toggle value={returnMode} onChange={setReturnMode} options={[{ value: "raw", label: "Raw" }, { value: "residual", label: "SOL-adjusted" }]} />
+                    <Toggle value={correlationWindow} onChange={setCorrelationWindow} options={[{ value: "allHours", label: "All hours" }, { value: "drawdownHours", label: "Drawdown hours" }]} />
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <Toggle value={returnMode} onChange={setReturnMode} options={[{ value: "raw", label: "Raw" }, { value: "residual", label: "SOL-adjusted" }]} />
-                  <Toggle value={correlationWindow} onChange={setCorrelationWindow} options={[{ value: "allHours", label: "All hours" }, { value: "drawdownHours", label: "Drawdown hours" }]} />
+                <ClusterHeatmap matrix={matrix} assets={data.assets} shock={selectedShock} />
+                <div className="mt-5 grid gap-4 border-t border-edge pt-4 sm:grid-cols-2">
+                  <div>
+                    <div className={`${mono} mb-2 text-muted`}>Most correlated pairs</div>
+                    {matrix.topPairs.slice(0, 4).map((pair) => <div key={`${pair.first}-${pair.second}`} className="flex justify-between gap-2 py-1 font-mono text-xs"><span className="text-slate-300">{pair.first} / {pair.second}</span><span className="text-instrument">{pair.correlation.toFixed(2)}</span></div>)}
+                  </div>
+                  <div>
+                    <div className={`${mono} mb-2 text-muted`}>Most isolated</div>
+                    {matrix.isolated.slice(0, 4).map((asset) => <div key={asset.symbol} className="flex justify-between gap-2 py-1 font-mono text-xs"><span className="text-slate-300">{asset.symbol}</span><span className="text-[#aebbb0]">{asset.meanAbsoluteCorrelation.toFixed(2)} mean |r|</span></div>)}
+                  </div>
                 </div>
+                <p className="mt-4 flex gap-2 text-xs leading-5 text-muted"><CircleHelp size={13} className="mt-1 shrink-0" /> Residual return = token log return − OLS beta × SOL log return. Drawdown subset uses the worst 10% of hourly SOL returns.</p>
               </div>
-              <ClusterHeatmap matrix={matrix} assets={data.assets} shock={selectedShock} />
-              <div className="mt-5 grid gap-4 border-t border-edge pt-4 sm:grid-cols-2">
-                <div>
-                  <div className={`${mono} mb-2 text-muted`}>Most correlated pairs</div>
-                  {matrix.topPairs.slice(0, 4).map((pair) => <div key={`${pair.first}-${pair.second}`} className="flex justify-between gap-2 py-1 font-mono text-xs"><span className="text-slate-300">{pair.first} / {pair.second}</span><span className="text-instrument">{pair.correlation.toFixed(2)}</span></div>)}
-                </div>
-                <div>
-                  <div className={`${mono} mb-2 text-muted`}>Most isolated</div>
-                  {matrix.isolated.slice(0, 4).map((asset) => <div key={asset.symbol} className="flex justify-between gap-2 py-1 font-mono text-xs"><span className="text-slate-300">{asset.symbol}</span><span className="text-[#aebbb0]">{asset.meanAbsoluteCorrelation.toFixed(2)} mean |r|</span></div>)}
-                </div>
-              </div>
-              <p className="mt-4 flex gap-2 text-xs leading-5 text-muted"><CircleHelp size={13} className="mt-1 shrink-0" /> Residual return = token log return − OLS beta × SOL log return. Drawdown subset uses the worst 10% of hourly SOL returns.</p>
-            </div>
+            </MobileDisclosure>
           </section>
 
           <section className="min-w-0 border border-edge bg-panel">
             <PanelHeading index="04" detail="Descriptive shock analysis" title="Shock breakdown" />
-            <div className="border-b border-edge px-5 py-4 sm:px-6">
-              <div className={`${mono} text-muted`}>Selected UTC hour</div>
-              <div className="mt-1 flex items-center justify-between gap-3 text-sm text-slate-100"><span>{selectedShock ? formatHour(selectedShock.timestamp) : "No event selected"}</span>{selectedShock && <MagnitudeBadge shock={selectedShock} observations={observations} />}</div>
-            </div>
-            <ShockBreakdown shock={selectedShock} />
+            <MobileDisclosure summary="Show first blast and aftershock details">
+              <div className="border-b border-edge px-5 py-4 sm:px-6">
+                <div className={`${mono} text-muted`}>Selected UTC hour</div>
+                <div className="mt-1 flex items-center justify-between gap-3 text-sm text-slate-100"><span>{selectedShock ? formatHour(selectedShock.timestamp) : "No event selected"}</span>{selectedShock && <MagnitudeBadge shock={selectedShock} observations={observations} />}</div>
+              </div>
+              <ShockBreakdown shock={selectedShock} />
+            </MobileDisclosure>
           </section>
         </div>
 
@@ -440,19 +466,21 @@ export function Dashboard({ initialData }: { initialData: SeismographResponse })
             <div><div className={`${mono} mb-2 text-muted`}><span className="mr-2 text-instrument">05</span> / Beta and model fit</div><h2 className="text-[17px] font-medium tracking-tight text-slate-100">Asset exposure</h2></div>
             <div className={`${mono} flex items-center gap-2 text-muted`}><Waves size={15} className="text-instrument" /> {data.assets.length} liquid pools <span className="text-[#b0bfc1]">/</span> &gt;$20k</div>
           </div>
-          <div className="grid sm:grid-cols-2 xl:grid-cols-4">
-            {data.assets.map((asset) => (
-              <article key={asset.symbol} className="border-b border-edge px-5 py-4 last:border-b-0 sm:border-r sm:px-6">
-                <div className="flex items-center justify-between"><span className="font-mono text-xs text-slate-100">{asset.symbol}</span><span className="font-mono text-xs text-muted">{asset.sector}</span></div>
-                <div className="mt-3 grid grid-cols-2 gap-3">
-                  <div><div className={`${mono} text-xs text-muted`}>SOL beta</div><div className="mt-1 font-mono text-sm text-slate-200">{asset.beta.toFixed(2)}</div></div>
-                  <div><div className={`${mono} text-xs text-muted`}>R²</div><div className="mt-1 font-mono text-sm text-slate-200">{asset.rSquared.toFixed(2)}</div></div>
-                </div>
-                <div className="mt-2 font-mono text-xs text-muted">{asset.observationCount} aligned hours{asset.liquidityUsd ? ` · $${(asset.liquidityUsd / 1000).toFixed(0)}k pool` : ""}</div>
-              </article>
-            ))}
-          </div>
-          {data.excludedTokens.length > 0 && <p className="border-t border-edge px-5 py-3 font-mono text-xs text-muted">No qualifying live pool/history: {data.excludedTokens.join(", ")}</p>}
+          <MobileDisclosure summary="Show token exposure and model fit">
+            <div className="grid sm:grid-cols-2 xl:grid-cols-4">
+              {data.assets.map((asset) => (
+                <article key={asset.symbol} className="border-b border-edge px-5 py-4 last:border-b-0 sm:border-r sm:px-6">
+                  <div className="flex items-center justify-between"><span className="font-mono text-xs text-slate-100">{asset.symbol}</span><span className="font-mono text-xs text-muted">{asset.sector}</span></div>
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div><div className={`${mono} text-xs text-muted`}>SOL beta</div><div className="mt-1 font-mono text-sm text-slate-200">{asset.beta.toFixed(2)}</div></div>
+                    <div><div className={`${mono} text-xs text-muted`}>R²</div><div className="mt-1 font-mono text-sm text-slate-200">{asset.rSquared.toFixed(2)}</div></div>
+                  </div>
+                  <div className="mt-2 font-mono text-xs text-muted">{asset.observationCount} aligned hours{asset.liquidityUsd ? ` · $${(asset.liquidityUsd / 1000).toFixed(0)}k pool` : ""}</div>
+                </article>
+              ))}
+            </div>
+            {data.excludedTokens.length > 0 && <p className="border-t border-edge px-5 py-3 font-mono text-xs text-muted">No qualifying live pool/history: {data.excludedTokens.join(", ")}</p>}
+          </MobileDisclosure>
         </section>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 text-xs text-[#b0bfc1]">
